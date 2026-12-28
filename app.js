@@ -1,0 +1,333 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const mapReady = {};
+mapReady.promise = new Promise(r => { mapReady.done = r; });
+let viewer, meta, stations = [], pulse, pulseTimer;
+
+/* ---------- messages ---------- */
+let toastTimer;
+function toast(text, ms = 4000) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  if (ms) toastTimer = setTimeout(() => $('toast').classList.remove('show'), ms);
+}
+
+/* ---------- stop the browser zooming the page itself ---------- */
+for (const t of ['gesturestart', 'gesturechange', 'gestureend'])
+  document.addEventListener(t, e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => {
+  if (e.touches.length > 1 || !e.target.closest('#results, #q, #livebody')) e.preventDefault();
+}, { passive: false });
+document.addEventListener('dblclick', e => e.preventDefault());
+
+/* ---------- map ---------- */
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return r.json();
+}
+async function start() {
+  const [m, onMap, geo] = await Promise.all(
+    ['data/map.json', 'data/stations.json', 'data/locations.json'].map(getJSON));
+  meta = m;
+  const where = new Map(geo.map(g => [g.name, g]));
+  stations = onMap.map(s => ({ ...s, key: norm(s.name), geo: where.get(s.name) }));
+
+  viewer = OpenSeadragon({
+    element: $('map'),
+    drawer: 'canvas',
+    tileSources: {
+      width: m.width, height: m.height, tileSize: m.tileSize, tileOverlap: m.overlap,
+      minLevel: m.minLevel, maxLevel: m.maxLevel,
+      getTileUrl: (l, x, y) => `${m.tiles}/${l}/${x}_${y}.webp`
+    },
+    showNavigationControl: false,
+    preserveImageSizeOnResize: true,
+    visibilityRatio: 0.6,
+    minZoomImageRatio: 0.9,
+    maxZoomPixelRatio: 1.3 / Math.max(2, devicePixelRatio || 1),
+    minPixelRatio: 0.75,
+    maxImageCacheCount: 48,
+    imageLoaderLimit: 6,
+    animationTime: 0.6,
+    springStiffness: 9,
+    zoomPerDoubleClick: 2.2,
+    gestureSettingsTouch: { pinchToZoom: true, dblClickToZoom: true, clickToZoom: false, flickEnabled: true, pinchRotate: false, scrollToZoom: false },
+    gestureSettingsMouse: { clickToZoom: false, dblClickToZoom: true, scrollToZoom: true }
+  });
+  viewer.innerTracker.keyHandler = null;
+  viewer.addHandler('open', () => {
+    const [x, y, w, h] = m.home;
+    lookAt(x + w / 2, y + h / 2, w, true);
+    mapReady.done();
+  });
+  viewer.addHandler('canvas-press', closeResults);
+}
+/* x, y, width are in full-size map pixels */
+function lookAt(x, y, width, now) {
+  const vp = viewer.viewport;
+  const tall = innerHeight > innerWidth;
+  vp.zoomTo(meta.width / (tall ? width : width * innerWidth / innerHeight), null, now);
+  vp.panTo(new OpenSeadragon.Point(x / meta.width, y / meta.width), now);
+}
+async function show(s) {
+  await mapReady.promise;
+  clearTimeout(pulseTimer);
+  if (pulse) viewer.removeOverlay(pulse);
+  const [x, y, w, h] = s.box;
+  lookAt(x + w / 2, y + h / 2, Math.max(meta.stationView, w * 1.6));
+  pulse = document.createElement('div');
+  pulse.className = 'pulse';
+  pulse.dataset.station = s.name;
+  const pad = meta.ringPad, k = meta.width;
+  viewer.addOverlay({ element: pulse, location: new OpenSeadragon.Rect((x - pad) / k, (y - pad) / k, (w + 2 * pad) / k, (h + 2 * pad) / k) });
+  pulseTimer = setTimeout(() => { viewer.removeOverlay(pulse); pulse = null; }, 5600);
+}
+
+/* ---------- search ---------- */
+function norm(s) {
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’.]/g, '').replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ').replace(/\bsaint\b/g, 'st').trim();
+}
+let hits = [], active = -1;
+function find(text) {
+  const q = norm(text);
+  if (!q) return [];
+  const words = q.split(' ');
+  return stations.map(s => {
+    const parts = s.key.split(' ');
+    let score = s.key === q ? 0 : s.key.startsWith(q) ? 1
+      : words.every(w => parts.some(p => p.startsWith(w))) ? 2
+      : s.key.includes(q) || s.key.replace(/ /g, '').includes(q.replace(/ /g, '')) ? 3 : 9;
+    return { s, score };
+  }).filter(r => r.score < 9).sort((a, b) => a.score - b.score || a.s.name.localeCompare(b.s.name)).slice(0, 30).map(r => r.s);
+}
+function render() {
+  const text = $('q').value;
+  $('clear').hidden = !text;
+  hits = find(text);
+  active = hits.length ? 0 : -1;
+  const ul = $('results');
+  ul.replaceChildren(...(hits.length ? hits.map((s, i) => {
+    const li = document.createElement('li');
+    li.id = 'r' + i; li.setAttribute('role', 'option'); li.textContent = s.name;
+    li.addEventListener('click', () => pick(s));
+    return li;
+  }) : [Object.assign(document.createElement('li'), { className: 'none', textContent: 'No station with that name' })]));
+  ul.scrollTop = 0;
+  ul.hidden = !norm(text);
+  $('q').setAttribute('aria-expanded', String(!ul.hidden));
+  mark();
+}
+function mark() {
+  [...$('results').children].forEach((li, i) => {
+    li.classList.toggle('on', i === active);
+    if (hits.length) li.setAttribute('aria-selected', String(i === active));
+  });
+  if (active >= 0) { $('q').setAttribute('aria-activedescendant', 'r' + active); $('r' + active).scrollIntoView({ block: 'nearest' }); }
+  else $('q').removeAttribute('aria-activedescendant');
+}
+function closeResults() {
+  $('results').hidden = true;
+  $('q').setAttribute('aria-expanded', 'false');
+  $('q').blur();
+}
+function pick(s) {
+  $('q').value = s.name;
+  $('clear').hidden = false;
+  closeResults();
+  // let the keyboard slide away and the page settle first
+  setTimeout(() => { scrollTo(0, 0); show(s); }, 60);
+}
+$('q').addEventListener('input', render);
+$('q').addEventListener('focus', () => { if ($('q').value) { $('q').select(); render(); } });
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) pick(hits[active]); }
+  else if (e.key === 'Escape') closeResults();
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length) {
+    e.preventDefault();
+    active = (active + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+    mark();
+  }
+});
+$('clear').addEventListener('click', () => { $('q').value = ''; render(); $('q').focus(); });
+
+/* ---------- nearest station ---------- */
+function metres(aLat, aLon, bLat, bLon) {
+  const r = Math.PI / 180, dLat = (bLat - aLat) * r, dLon = (bLon - aLon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+function nearest(lat, lon) {
+  let best = null;
+  for (const s of stations) for (const p of s.geo ? s.geo.points : []) {
+    const d = metres(lat, lon, p[0], p[1]);
+    if (!best || d < best.d) best = { s, d };
+  }
+  return best;
+}
+const distance = d => d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : `${(d / 1000).toFixed(d < 9950 ? 1 : 0)} km`;
+const NO_FIX = 'No location signal, use search instead';
+let locating = false;
+async function locate() {
+  if (locating) return;
+  if (!navigator.geolocation) return toast(NO_FIX, 5000);
+  locating = true;
+  $('near').setAttribute('aria-busy', 'true');
+  toast('Finding your location…', 0);
+  let finished = false, guard;
+  const finish = fn => v => {
+    if (finished) return;
+    finished = true; locating = false; clearTimeout(guard);
+    $('near').removeAttribute('aria-busy');
+    fn(v);
+  };
+  const fail = finish(e => toast(e && e.code === 1
+    ? 'Location is switched off for this app, use search instead' : NO_FIX, 5000));
+  const ok = finish(p => {
+    const n = nearest(p.coords.latitude, p.coords.longitude);
+    if (!n) return toast(NO_FIX, 5000);
+    $('q').value = n.s.name;
+    $('clear').hidden = false;
+    toast(`${n.s.name}: ${distance(n.d)} away`, 8000);
+    show(n.s);
+  });
+  navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+  // Safety net in case the phone never answers. While the "Allow location?"
+  // question is on screen, give the person longer to read it.
+  let asking = false;
+  try { asking = (await navigator.permissions.query({ name: 'geolocation' })).state === 'prompt'; } catch {}
+  if (!finished) guard = setTimeout(fail, asking ? 40000 : 10000);
+}
+$('near').addEventListener('click', locate);
+
+/* ---------- offline ---------- */
+async function offline() {
+  if (!('serviceWorker' in navigator)) return;
+  const sw = navigator.serviceWorker;
+  sw.addEventListener('message', ({ data }) => {
+    if (data.type === 'progress' && !locating) toast(`Saving map for offline use… ${Math.floor(100 * data.done / data.total)}%`, 0);
+    if (data.type === 'ready') {
+      document.documentElement.dataset.offline = 'ready';
+      if (!locating) toast('Ready for offline use', data.fresh ? 5000 : 2500);
+    }
+    if (data.type === 'failed' && !locating) toast('Map not fully saved yet. Keep the app open with a good signal.', 6000);
+  });
+  sw.startMessages();
+  const go = async () => {
+    try {
+      await sw.register('sw.js', { updateViaCache: 'none' });
+    } catch {}
+    const reg = await sw.getRegistration();
+    if (reg && reg.active) reg.active.postMessage('check');
+  };
+  await go();
+  addEventListener('online', go);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && document.documentElement.dataset.offline !== 'ready') go();
+  });
+  try { await navigator.storage.persist(); } catch {}
+}
+
+/* ---------- live updates (the only part that uses the internet) ---------- */
+const TFL = 'https://api.tfl.gov.uk/';
+const COLOURS = { bakerloo: '#b26300', central: '#dc241f', circle: '#ffc80a', district: '#007d32', 'hammersmith-city': '#f589a6',
+  jubilee: '#838d93', metropolitan: '#9b0058', northern: '#000', piccadilly: '#0019a8', victoria: '#039be5', 'waterloo-city': '#76d0bd',
+  dlr: '#00afad', elizabeth: '#60399e', tram: '#5fb526', 'london-cable-car': '#dc241f', liberty: '#5d6061', lioness: '#ffa600',
+  mildmay: '#006fe6', suffragette: '#18a95d', weaver: '#9b0058', windrush: '#dc241f' };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+let liveTimer, liveBusy = false;
+async function tfl(path) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
+  try {
+    const r = await fetch(TFL + path, { signal: stop.signal, credentials: 'omit', cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+const readSaved = () => { try { return JSON.parse(localStorage.getItem('live')); } catch { return null; } };
+async function refreshLive() {
+  if (liveBusy) return;
+  liveBusy = true;
+  $('liverefresh').disabled = true;
+  $('livetime').textContent = 'Checking TfL…';
+  try {
+    const [lines, points] = await Promise.all([
+      tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status'),
+      tfl('StopPoint/Mode/tube,dlr,overground,elizabeth-line,tram/Disruption').catch(() => null)
+    ]);
+    const data = { at: Date.now(), lines: lines.map(l => {
+      const st = l.lineStatuses.filter(s => ![10, 18].includes(s.statusSeverity));
+      return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
+        why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))] };
+    }), stations: null };
+    if (points) {
+      const seen = new Map(), now = Date.now();
+      for (const p of points) {
+        const text = (p.description || '').trim();
+        if (text && !seen.has(text) && !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now))
+          seen.set(text, { name: (p.commonName || '').replace(/ (Underground|Rail|DLR|Tram) (Station|Stop)$| Station$/, ''), text });
+      }
+      data.stations = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    try { localStorage.setItem('live', JSON.stringify(data)); } catch {}
+    drawLive(data, true);
+  } catch {
+    drawLive(readSaved(), false);
+  }
+  liveBusy = false;
+  $('liverefresh').disabled = false;
+}
+function drawLive(data, ok) {
+  const body = $('livebody');
+  if (!data) {
+    $('livetime').textContent = 'No connection';
+    body.replaceChildren(el('p', 'note', 'Live updates need a signal. The map and search still work without one.'));
+    return;
+  }
+  const d = new Date(data.at), time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const when = d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
+  $('livetime').textContent = ok ? `TfL, updated ${when}` : `No connection. Last update: ${when}`;
+  $('livetime').classList.toggle('old', !ok);
+  const openBits = new Set([...body.querySelectorAll('details[open]')].map(x => x.dataset.id));
+  const row = (id, colour, name, what, texts) => {
+    const box = el(texts.length ? 'details' : 'div', 'row'), head = el(texts.length ? 'summary' : 'div', 'head');
+    box.dataset.id = id;
+    if (openBits.has(id)) box.open = true;
+    const chip = el('i'); chip.style.background = colour;
+    const words = el('span'); words.append(el('b', '', name), el('small', '', what));
+    head.append(chip, words); box.append(head, ...texts.map(t => el('p', '', t)));
+    return box;
+  };
+  const bad = data.lines.filter(l => l.what), good = data.lines.filter(l => !l.what);
+  const out = [el('h3', '', bad.length ? 'Lines with changes' : 'No line problems reported')];
+  out.push(...bad.map(l => row(l.id, COLOURS[l.id] || '#666', l.name, l.what, l.why)));
+  if (good.length) out.push(el('h3', '', 'Good service'), ...good.map(l => row(l.id, COLOURS[l.id] || '#666', l.name, '', [])));
+  if (data.stations && data.stations.length) out.push(el('h3', '', `Station notices (${data.stations.length})`),
+    ...data.stations.map((s, i) => row('s' + s.name + i, 'transparent', s.name, '', [s.text])));
+  body.replaceChildren(...out);
+}
+function openLive() {
+  closeResults();
+  $('live').hidden = false;
+  $('liveopen').setAttribute('aria-expanded', 'true');
+  $('live').querySelector('h2').focus({ preventScroll: true });
+  const saved = readSaved();
+  if (saved) drawLive(saved, true); else $('livebody').replaceChildren();
+  refreshLive();
+  clearInterval(liveTimer);
+  liveTimer = setInterval(() => { if (!document.hidden) refreshLive(); }, 120000);
+}
+function closeLive() {
+  $('live').hidden = true;
+  $('liveopen').setAttribute('aria-expanded', 'false');
+  clearInterval(liveTimer);
+}
+$('liveopen').addEventListener('click', () => $('live').hidden ? openLive() : closeLive());
+$('liveclose').addEventListener('click', () => { closeLive(); $('liveopen').focus({ preventScroll: true }); });
+$('liverefresh').addEventListener('click', refreshLive);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('live').hidden) closeLive(); });
+
+start().catch(() => toast('The map could not load. Check your signal and reopen the app.', 0));
+offline();
