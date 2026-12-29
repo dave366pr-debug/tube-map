@@ -134,6 +134,8 @@ function closeResults() {
   $('q').blur();
 }
 function pick(s) {
+  cancelLocate();
+  hideCard();
   $('q').value = s.name;
   $('clear').hidden = false;
   closeResults();
@@ -159,30 +161,35 @@ function metres(aLat, aLon, bLat, bLon) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLon / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(h));
 }
+/* Closest station, measured to the entrance you would walk to where TfL lists them. */
 function nearest(lat, lon) {
   let best = null;
-  for (const s of stations) for (const p of s.geo ? s.geo.points : []) {
+  for (const s of stations) if (s.geo) for (const p of s.geo.entrances || s.geo.points) {
     const d = metres(lat, lon, p[0], p[1]);
-    if (!best || d < best.d) best = { s, d };
+    if (!best || d < best.d) best = { s, d, to: p, door: !!s.geo.entrances };
   }
   return best;
 }
 const distance = d => d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : `${(d / 1000).toFixed(d < 9950 ? 1 : 0)} km`;
 const NO_FIX = 'No location signal, use search instead';
-let locating = false;
+let locating = false, cancelLocate = () => {};
+/* After 10 seconds it says there is no signal yet, but keeps trying quietly:
+   without internet the first GPS fix can take much longer. */
 async function locate() {
   if (locating) return;
   if (!navigator.geolocation) return toast(NO_FIX, 5000);
   locating = true;
+  hideCard();
   $('near').setAttribute('aria-busy', 'true');
   toast('Finding your location…', 0);
-  let finished = false, guard;
+  let finished = false, notice, guard;
   const finish = fn => v => {
     if (finished) return;
-    finished = true; locating = false; clearTimeout(guard);
+    finished = true; locating = false; clearTimeout(notice); clearTimeout(guard);
     $('near').removeAttribute('aria-busy');
     fn(v);
   };
+  cancelLocate = finish(() => $('toast').classList.remove('show'));
   const fail = finish(e => toast(e && e.code === 1
     ? 'Location is switched off for this app, use search instead' : NO_FIX, 5000));
   const ok = finish(p => {
@@ -190,27 +197,140 @@ async function locate() {
     if (!n) return toast(NO_FIX, 5000);
     $('q').value = n.s.name;
     $('clear').hidden = false;
-    toast(`${n.s.name}: ${distance(n.d)} away`, 8000);
+    showCard(n);
     show(n.s);
   });
-  navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
-  // Safety net in case the phone never answers. While the "Allow location?"
-  // question is on screen, give the person longer to read it.
+  const started = Date.now();
+  const ask = () => {
+    if (finished) return;
+    navigator.geolocation.getCurrentPosition(ok, e => {
+      // "no position yet" often comes back early, so ask again until the time is up
+      if (e.code !== 1 && Date.now() - started < 45000) setTimeout(ask, 1500); else fail(e);
+    }, { enableHighAccuracy: true, timeout: 45000, maximumAge: 30000 });
+  };
+  ask();
   let asking = false;
   try { asking = (await navigator.permissions.query({ name: 'geolocation' })).state === 'prompt'; } catch {}
-  if (!finished) guard = setTimeout(fail, asking ? 40000 : 10000);
+  if (finished) return;
+  notice = setTimeout(() => toast('No location signal yet, still trying. Use search instead if you prefer', 0), asking ? 30000 : 10000);
+  guard = setTimeout(fail, asking ? 90000 : 50000);
 }
 $('near').addEventListener('click', locate);
+
+/* ---------- getting there ---------- */
+let target = null;
+function hideCard() { $('card').hidden = true; }
+function showCard(n) {
+  target = n;
+  $('toast').classList.remove('show');
+  $('cardname').textContent = n.s.name;
+  $('cardfar').textContent = distance(n.d) + ' away';
+  const at = n.to.join(','), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  // Apple Maps can walk you there with no signal once London is downloaded in it
+  $('walk').href = ios ? `maps://?daddr=${at}&dirflg=w`
+    : /Android/.test(navigator.userAgent) ? `geo:0,0?q=${at}(${encodeURIComponent(n.s.name)})`
+    : `https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${at}`;
+  $('card').hidden = false;
+}
+$('cardclose').addEventListener('click', hideCard);
+
+function bearing(aLat, aLon, bLat, bLon) {
+  const r = Math.PI / 180, dLon = (bLon - aLon) * r;
+  const y = Math.sin(dLon) * Math.cos(bLat * r);
+  const x = Math.cos(aLat * r) * Math.sin(bLat * r) - Math.sin(aLat * r) * Math.cos(bLat * r) * Math.cos(dLon);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+const WINDS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+let watch = null, here = null, facing = null, facingAt = 0, shaky = false, turn = 0, tick, wake = null, denied = false;
+const onTurn = e => {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') {
+    if (e.webkitCompassAccuracy < 0) return;
+    h = e.webkitCompassHeading;
+    shaky = e.webkitCompassAccuracy > 30;
+  } else if (e.absolute && e.alpha !== null) h = 360 - e.alpha;
+  if (h === null) return;
+  const tilt = typeof window.orientation === 'number' ? window.orientation : (screen.orientation ? screen.orientation.angle : 0);
+  facing = (h + tilt + 720) % 360;
+  facingAt = Date.now();
+  drawCompass();
+};
+function drawCompass() {
+  if ($('compass').hidden) return;
+  if (!here) {
+    $('cfar').textContent = 'Finding you…';
+    $('cway').textContent = '';
+    $('arrow').classList.add('off');
+    $('cnote').textContent = denied ? 'Location is switched off for this app.' : 'Stay outside with a clear view of the sky.';
+    return;
+  }
+  const d = metres(here.lat, here.lon, target.to[0], target.to[1]);
+  const b = bearing(here.lat, here.lon, target.to[0], target.to[1]);
+  const compass = facing !== null && Date.now() - facingAt < 5000;
+  const arrived = d < 25 && here.acc < 60;
+  $('cfar').textContent = arrived ? 'You’re here' : distance(d);
+  $('cway').textContent = arrived ? (target.door ? 'The entrance should be close by' : 'The station should be close by')
+    : 'Head ' + WINDS[Math.round(b / 45) % 8];
+  $('arrow').classList.toggle('off', !compass || arrived);
+  if (compass) {
+    // turn the short way round, never the long way
+    const want = b - facing;
+    turn += ((want - turn) % 360 + 540) % 360 - 180;
+    $('arrow').style.transform = `rotate(${turn}deg)`;
+  }
+  const note = Date.now() - here.at > 20000 ? 'GPS signal lost. This is from your last known position.'
+    : here.acc > 100 ? `GPS is rough here, to within about ${Math.round(here.acc / 10) * 10} m.`
+    : !compass ? 'No compass on this phone, or it’s switched off. Use the direction above.'
+    : shaky ? 'Compass unsure. Move your phone in a figure of eight.' : '';
+  if ($('cnote').textContent !== note) $('cnote').textContent = note;
+}
+async function stayAwake() {
+  try { wake = await navigator.wakeLock.request('screen'); if ($('compass').hidden) wake.release(); } catch {}
+}
+async function openCompass() {
+  here = null; facing = null; shaky = false; denied = false;
+  $('cname').textContent = target.s.name;
+  $('compass').hidden = false;
+  $('cname').focus({ preventScroll: true });
+  drawCompass();
+  watch = navigator.geolocation.watchPosition(p => {
+    here = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
+    drawCompass();
+  }, e => { denied = e.code === 1; drawCompass(); }, { enableHighAccuracy: true, maximumAge: 5000 });
+  tick = setInterval(drawCompass, 2000);
+  stayAwake();
+  // iPhones only allow the compass if asked for directly after a tap
+  const D = window.DeviceOrientationEvent;
+  try { if (D && D.requestPermission && await D.requestPermission() !== 'granted') return; } catch { return; }
+  if ($('compass').hidden) return;
+  addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', onTurn);
+}
+function closeCompass() {
+  $('compass').hidden = true;
+  if (watch !== null) navigator.geolocation.clearWatch(watch);
+  watch = null;
+  clearInterval(tick);
+  removeEventListener('deviceorientationabsolute', onTurn);
+  removeEventListener('deviceorientation', onTurn);
+  if (wake) wake.release().catch(() => {});
+  wake = null;
+  $('point').focus({ preventScroll: true });
+}
+$('point').addEventListener('click', openCompass);
+$('cclose').addEventListener('click', closeCompass);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('compass').hidden) stayAwake(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('compass').hidden) closeCompass(); });
 
 /* ---------- offline ---------- */
 async function offline() {
   if (!('serviceWorker' in navigator)) return;
   const sw = navigator.serviceWorker;
+  const updating = !!sw.controller;
   sw.addEventListener('message', ({ data }) => {
     if (data.type === 'progress' && !locating) toast(`Saving map for offline use… ${Math.floor(100 * data.done / data.total)}%`, 0);
     if (data.type === 'ready') {
       document.documentElement.dataset.offline = 'ready';
-      if (!locating) toast('Ready for offline use', data.fresh ? 5000 : 2500);
+      if (!locating) toast(updating && data.fresh ? 'App updated. Close and reopen it to see what’s new' : 'Ready for offline use', data.fresh ? 5000 : 2500);
     }
     if (data.type === 'failed' && !locating) toast('Map not fully saved yet. Keep the app open with a good signal.', 6000);
   });

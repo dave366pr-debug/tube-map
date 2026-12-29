@@ -1,13 +1,13 @@
 :root {
   color-scheme: light dark;
   --panel: #fff; --text: #14171c; --muted: #5b6472; --line: #d9dde3;
-  --accent: #1f4fd8; --shadow: 0 2px 14px rgba(0,0,0,.22);
+  --accent: #1f4fd8; --onaccent: #fff; --shadow: 0 2px 14px rgba(0,0,0,.22);
   --t: env(safe-area-inset-top, 0px); --b: env(safe-area-inset-bottom, 0px);
   --l: env(safe-area-inset-left, 0px); --r: env(safe-area-inset-right, 0px);
 }
 @media (prefers-color-scheme: dark) {
   :root { --panel: #1c2027; --text: #f2f4f7; --muted: #a5afbd; --line: #3a424e;
-    --accent: #8fb0ff; --shadow: 0 2px 14px rgba(0,0,0,.5); }
+    --accent: #8fb0ff; --onaccent: #0d1526; --shadow: 0 2px 14px rgba(0,0,0,.5); }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; position: fixed; inset: 0; overflow: hidden; background: #fff;
@@ -51,6 +51,29 @@ button:focus-visible { outline: 2px solid var(--accent); }
 #toast { max-width: 420px; padding: 11px 16px; border-radius: 14px; background: #14171c; color: #fff; font-size: 16px; text-align: center;
   box-shadow: var(--shadow); opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .2s, transform .2s, visibility .2s; }
 #toast.show { opacity: 1; visibility: visible; transform: none; }
+
+#card { pointer-events: auto; width: 100%; max-width: 420px; padding: 12px 14px 14px 18px; background: var(--panel); border-radius: 18px; box-shadow: var(--shadow); }
+#cardtop { display: flex; align-items: flex-start; }
+#card p { flex: 1; min-width: 0; margin: 4px 0 10px; }
+#card b { display: block; font-size: 19px; }
+#card span { color: var(--muted); }
+#cardclose { width: 44px; height: 44px; margin: -6px -8px 0 0; border: 0; background: none; color: var(--muted); font-size: 26px; }
+#cardgo { display: flex; gap: 10px; margin-left: -4px; }
+#cardgo > * { flex: 1; display: flex; align-items: center; justify-content: center; height: 48px; padding: 0 8px; border: 0; border-radius: 12px;
+  background: var(--accent); color: var(--onaccent); font: inherit; font-size: 16px; font-weight: 600; text-decoration: none; }
+#cardgo > :active { opacity: .8; }
+#compass { position: absolute; z-index: 20; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  background: var(--panel); padding: calc(var(--t) + 64px) calc(var(--r) + 24px) calc(var(--b) + 20px) calc(var(--l) + 24px); }
+#compass h2 { margin: 0; font-size: 24px; outline: none; }
+#compass p { margin: 0; }
+#cclose { position: absolute; top: calc(var(--t) + 10px); right: calc(var(--r) + 12px); min-width: 64px; height: 44px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; }
+#arrow { width: min(56vw, 34vh, 240px); height: min(56vw, 34vh, 240px); margin: 5vh 0; fill: var(--accent); stroke: none; transition: transform .2s linear, opacity .2s; }
+#arrow.off { opacity: 0; }
+#cfar { font-size: 48px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#cway { font-size: 20px; min-height: 1.4em; }
+#cnote { min-height: 2.7em; margin-top: 12px !important; max-width: 340px; font-weight: 600; }
+#chint { max-width: 340px; font-size: 15px; color: var(--muted); }
+@media (max-height: 480px) { #compass { padding-top: calc(var(--t) + 12px); } #arrow { margin: 1vh 0; } #cfar { font-size: 32px; } #cnote { min-height: 1.4em; margin-top: 4px !important; } }
 
 #live { position: absolute; z-index: 10; left: 0; right: 0; bottom: 0; height: min(72%, 640px); display: flex; flex-direction: column;
   background: var(--panel); border-radius: 18px 18px 0 0; box-shadow: 0 -2px 20px rgba(0,0,0,.3); }

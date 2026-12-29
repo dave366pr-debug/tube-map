@@ -63,6 +63,11 @@
 
 <div id="bottom">
   <div id="toast" role="status" aria-live="polite"></div>
+  <section id="card" aria-label="Nearest station" hidden>
+    <div id="cardtop"><p role="status"><b id="cardname"></b><span id="cardfar"></span></p>
+      <button id="cardclose" type="button" aria-label="Close">&times;</button></div>
+    <div id="cardgo"><a id="walk">Walk there</a><button id="point" type="button">Point me there</button></div>
+  </section>
   <div id="buttons">
     <button id="near" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 3.5 10.6l7.2 2.7 2.7 7.2z"/></svg>
@@ -74,6 +79,16 @@
     </button>
   </div>
 </div>
+
+<section id="compass" role="dialog" aria-modal="true" aria-labelledby="cname" hidden>
+  <button id="cclose" type="button">Done</button>
+  <h2 id="cname" tabindex="-1"></h2>
+  <svg id="arrow" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 6 84 90 50 72 16 90z"/></svg>
+  <p id="cfar"></p>
+  <p id="cway"></p>
+  <p id="cnote" role="status"></p>
+  <p id="chint">The arrow points in a straight line. Follow streets and cross safely.</p>
+</section>
 
 <section id="live" aria-label="Live updates" hidden>
   <header>
