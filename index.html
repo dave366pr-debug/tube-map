@@ -53,7 +53,7 @@
 
 <div id="top">
   <div id="searchbox">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+    <button id="menuopen" type="button" aria-label="Menu" aria-haspopup="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></button>
     <input id="q" type="text" inputmode="search" enterkeyhint="search" placeholder="Search stations"
       role="combobox" aria-label="Search stations" aria-expanded="false" aria-controls="results" aria-autocomplete="list"
       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -173,11 +173,90 @@
   <div id="livebody" class="scroll"></div>
 </section>
 
+<div id="menu" hidden>
+  <nav aria-label="Menu">
+    <header><h2 tabindex="-1">Menu</h2><button id="menuclose" type="button" aria-label="Close menu">&times;</button></header>
+    <button id="menumanual" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.5v14c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-14C17 4.5 14 5 12 6.5zM12 6.5v14"/></svg><span>User manual<small>What it does and how to use it</small></span></button>
+    <button id="menuplaces" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5M6 9.8V20h12V9.8M10 20v-5.5h4V20"/></svg><span>Saved places<small>Set or change your home</small></span></button>
+    <p id="menuver"></p>
+  </nav>
+</div>
+
+<section id="manual" class="full" role="dialog" aria-modal="true" aria-labelledby="mtitle" hidden>
+  <header><h2 id="mtitle" tabindex="-1">User manual</h2><button id="mclose" type="button">Close</button></header>
+  <div class="scroll">
+    <h3>What it does</h3>
+    <ul class="does">
+      <li><b>The whole Tube map</b><span>Zoom right in. It works with no signal, even deep underground.</span></li>
+      <li><b>Gets you home</b><span>One tap. Trains, buses, and a taxi for the last bit if you need one.</span></li>
+      <li><b>Finds the best way</b><span>To any station, postcode, street or famous place, like Wembley Stadium.</span></li>
+      <li><b>Tells you what to do</b><span>One big step at a time. Go here. Get on this. Get off there.</span></li>
+      <li><b>Walks you there</b><span>Apple Maps shows you the way. No signal? Follow the big arrow instead.</span></li>
+      <li><b>Finds your bus stop</b><span>Day or night. It shows which stop to stand at and when the bus is coming.</span></li>
+      <li><b>Knows what’s closed</b><span>If your line is shut, it finds another way.</span></li>
+      <li><b>No adverts</b><span>It’s free. Nothing to sign up for.</span></li>
+    </ul>
+    <h3>How to use it</h3>
+    <p class="lead">Tap what you want to do.</p>
+    <details><summary>I want to go home</summary><div>
+        <ol><li><span>Look at the bottom of the screen. Tap <b class="tap" data-icon="homeopen">Get home</b>.</span></li><li><span>First time? Type your postcode, then tap <b class="tap">Save</b>. You only do this once.</span></li><li><span>If your phone asks to use your location, tap <b class="tap">Allow</b>.</span></li><li><span>The best way home comes up. Tap <b class="tap">Guide me, one step at a time</b>.</span></li><li><span>Do what the big words say. Then tap the big blue button for the next step.</span></li></ol>
+        <button class="wide main" type="button" data-do="homeopen">Get me home now</button>
+    </div></details>
+    <details><summary>I want to go somewhere</summary><div>
+        <ol><li><span>Tap <b class="tap" data-icon="routeopen">Route</b> at the bottom.</span></li><li><span>Next to <b>From</b>, tap the little blue arrow. That means “where I am now”.</span></li><li><span>Next to <b>To</b>, type where you’re going. A station, a postcode, a street or a famous place.</span></li><li><span>Tap the right one in the list.</span></li><li><span>The best way is at the top. Tap <b class="tap">Guide me, one step at a time</b>.</span></li></ol>
+        <p>Only want trains? Tap <b>Trains</b>. Only want buses? Tap <b>Buses</b>.</p>
+        <button class="wide main" type="button" data-do="routeopen">Find a route now</button>
+    </div></details>
+    <details><summary>I want to walk there</summary><div>
+        <ol><li><span>Tap a station’s name on the map. Or type it in the box at the top.</span></li><li><span>A box pops up.</span></li><li><span>Got signal? Tap <b class="tap">Walk there</b>. Apple Maps opens and takes you.</span></li><li><span>No signal? Tap <b class="tap">Point me there</b>. Follow the big arrow. The big number is how far you’ve got left.</span></li></ol>
+        <p>The arrow points straight at it, even through buildings. So use the streets, and look up when you cross the road.</p>
+    </div></details>
+    <details><summary>Where’s my nearest station?</summary><div>
+        <ol><li><span>Tap <b class="tap" data-icon="near">Nearest</b> at the bottom.</span></li><li><span>If your phone asks to use your location, tap <b class="tap">Allow</b>.</span></li><li><span>It shows you the closest station and how far it is.</span></li><li><span>Tap <b class="tap">Walk there</b> or <b class="tap">Point me there</b>.</span></li></ol>
+        <button class="wide main" type="button" data-do="near">Find my nearest station now</button>
+    </div></details>
+    <details><summary>I need a bus</summary><div>
+        <ol><li><span>Tap <b class="tap" data-icon="near">Nearest</b> at the bottom.</span></li><li><span>Tap <b class="tap">Bus stops near me</b>.</span></li><li><span>Tap a stop. It shows which buses are coming, and when.</span></li><li><span>Look for the letter on top of the real bus stop. Make sure it’s the same letter.</span></li></ol>
+        <p>Late at night, stops with night buses come first.</p>
+    </div></details>
+    <details><summary>Are the trains running?</summary><div>
+        <ol><li><span>Tap <b class="tap" data-icon="liveopen">Live</b> at the bottom.</span></li><li><span>Lines with a problem are at the top.</span></li><li><span>Tap a line to read what’s wrong.</span></li></ol>
+        <p>You don’t have to check this first. When you’ve got signal, the app looks for closures every time it finds you a route.</p>
+        <button class="wide main" type="button" data-do="liveopen">Check the trains now</button>
+    </div></details>
+    <details><summary>I’m lost, or I missed my stop</summary><div>
+        <ol><li><span>Don’t worry. If the big steps are on your screen, tap <b class="tap">Missed it or lost? Find a new way from here</b> at the bottom.</span></li><li><span>If they’re not, tap <b class="tap" data-icon="homeopen">Get home</b>.</span></li><li><span>It works out a new way from where you are now.</span></li></ol>
+    </div></details>
+    <details><summary>I’ve got no signal</summary><div>
+        <h4>These still work</h4>
+        <ul><li>The whole map and the search box.</li><li>Finding the bus stops near you.</li><li>Finding a train route. It uses the usual times, not live ones.</li><li>The big arrow, if you’re outside. It uses GPS, not signal.</li></ul>
+        <h4>These need signal</h4>
+        <ul><li>Bus routes, and when the next bus is coming.</li><li>Live train news.</li><li>Starting the big steps. Once they’re on your screen, they stay there.</li><li>Uber.</li></ul>
+        <p>Deep underground, your phone can’t tell where you are. The map still works, so just type in your station.</p>
+    </div></details>
+    <details><summary>Something isn’t working</summary><div>
+        <h4>It can’t find me</h4>
+        <p>Go outside and wait a minute. Still nothing? Open your phone’s <b>Settings</b>. Tap <b>Privacy &amp; Security</b>, then <b>Location Services</b>. Turn it on, then tap <b>Safari Websites</b> and choose <b>While Using the App</b>.</p>
+        <h4>There’s no arrow</h4>
+        <p>Tap <b class="tap">Turn on the arrow</b>. If your phone asks about motion, tap <b class="tap">Allow</b>. Still nothing? Swipe the app away and open it again.</p>
+        <h4>It says the map isn’t saved</h4>
+        <p>Get on Wi-Fi. Keep the app open for a minute. Then tap the three lines at the top. When it says <b>Saved on this phone</b> at the bottom, it’s done.</p>
+    </div></details>
+    <details><summary>Put this on a friend’s phone</summary><div>
+        <ol><li><span>Tap the button below and send them the link.</span></li><li><span>They open the link in <b>Safari</b>.</span></li><li><span>They tap the Share button. It’s a square with an arrow pointing up. If they can’t see it, they tap the three dots first.</span></li><li><span>They scroll down and tap <b class="tap">Add to Home Screen</b>, then <b class="tap">Add</b>.</span></li><li><span>They open the app from their Home Screen on Wi-Fi, and wait a minute. Then they tap the three lines at the top. When it says <b>Saved on this phone</b> at the bottom, it’s done.</span></li></ol>
+        <p>Android phone? Open the link in Chrome, tap the three dots, then <b class="tap">Add to Home screen</b>.</p>
+        <button class="wide main" type="button" data-do="share">Send it to a friend</button>
+    </div></details>
+    <p class="note">This app isn’t made by TfL. The times come from TfL and can change, so check the signs at the station too. Your home is only saved on this phone.</p>
+  </div>
+</section>
+
 <script src="lib/openseadragon.min.js"></script>
 <script src="router.js"></script>
 <script src="app.js"></script>
 <script src="places.js"></script>
 <script src="route.js"></script>
 <script src="bus.js"></script>
+<script src="menu.js"></script>
 </body>
 </html>
