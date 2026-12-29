@@ -33,16 +33,46 @@ function loadNet() {
 /* ---------- what TfL last said about the lines ---------- */
 function lineNews() {
   const saved = readSaved();
-  if (!saved || !saved.lines) return { shut: [], part: [], other: {}, at: null, old: false };
-  const old = Date.now() - saved.at > 12 * 3600e3, shut = [], part = [], other = {};
+  if (!saved || !saved.lines) return { shut: [], part: [], other: {}, bad: {}, closed: new Set(), exits: new Map(), at: null, old: false };
+  const old = Date.now() - saved.at > 12 * 3600e3, shut = [], part = [], other = {}, bad = {};
   if (!old) for (const l of saved.lines) {
     const words = l.what ? l.what.split(' · ') : [];
     if (words.some(w => SHUT.includes(w))) shut.push(l.id);
     else if (words.some(w => PART.includes(w))) part.push(l.id);
     if (words.length && !words.every(w => w === 'Service Closed')) other[l.id] = l.what;
+    if (net) for (const b of l.bad || []) if (b.what !== 'Service Closed') (bad[l.id] ||= []).push({ ...b, at: new Set(b.ids.map(i => net.byId.get(i)).filter(i => i !== undefined)) });
   }
-  return { shut, part, other, at: saved.at, old };
+  const places = list => new Set(!old && net && list ? list.map(i => net.byId.get(i)).filter(i => i !== undefined) : []);
+  return { shut, part, other, bad, closed: places(saved.closed), exits: new Map(old || !net ? [] : (saved.exits || []).map(x => [net.byId.get(x.id), x.text])), at: saved.at, old };
 }
+/* Does a problem cover two stations next to each other on this part of the journey? */
+// (gaps: some stations on the way aren't known, so any two inside the closure count)
+const covers = (b, list, gaps) => b.at.size < 2 ? true : gaps ? list.filter(x => b.at.has(x)).length > 1 : list.some((x, i) => i && b.at.has(x) && b.at.has(list[i - 1]));
+const problems = (news, line, s) => { const list = s.stations || []; return (news.bad[line] || []).filter(b => covers(b, list, list.length < 2 || (s.calls && list.length !== s.stops + 1))); };
+/* "between Rayners Lane and Uxbridge", in TfL's words when they can be found */
+function whereabouts(b) {
+  const m = b.why.replace(/^[^:]{0,60}:/, '').match(/(?:service|services|trains|delays|closed|suspended|closure)\b[^.;]{0,40}?\b(between|from) ((?!\w+day)[A-Z][^.;,]*? (?:and|to) .+?)(?=[.;,]| due| because| while| owing| as | until| on (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)|$)/);
+  if (m) return `between ${m[1] === 'from' ? m[2].replace(' to ', ' and ') : m[2]}`;
+  const n = [...b.at].map(nameOf);
+  return n.length && n.length < 4 ? 'around ' + n.join(', ') : 'on part of the line';
+}
+const blocked = (news, s) => !s.walk && !s.taxi && s.lines.length === 1 ? problems(news, s.lines[0], s).filter(b => PART.includes(b.what) && b.at.size > 1) : [];
+const crosses = (news, j) => j.steps.some(s => blocked(news, s).length || (!s.walk && !s.taxi && !/bus/.test(s.lines[0]) && (news.closed.has(s.from) || news.closed.has(s.to))));
+/* What stops the usual journey today, in words. */
+function whyNot(news, j) {
+  const said = [];
+  for (const s of j.steps) {
+    for (const b of blocked(news, s)) said.push(`${lineName(s.lines[0])} closed ${whereabouts(b)}.`);
+    if (!s.walk && !s.taxi) for (const x of [s.from, s.to]) if (news.closed.has(x)) said.push(`${nameOf(x)} station is closed.`);
+  }
+  return [...new Set(said)];
+}
+const stillGoes = j => `${whyNot(lineNews(), j).join(' ')} TfL’s planner still suggests going this way, so check before you set off.`;
+const block = news => {
+  const cuts = Object.entries(news.bad).flatMap(([line, list]) => list.filter(b => PART.includes(b.what) && b.at.size > 1).map(b => ({ line, at: b.at })));
+  if (!cuts.length && !news.closed.size) return null;
+  return { key: news.at + ':' + cuts.length, closed: news.closed, cut: (line, a, b) => cuts.some(c => c.line === line && c.at.has(a) && c.at.has(b)) };
+};
 const clockText = at => {
   const d = new Date(at), time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
@@ -61,15 +91,17 @@ function planOffline(from, to) {
   const usual = Router.plan(net, from, to, when, []);
   let got = usual;
   const notes = [];
-  if (news.shut.length) {
-    got = Router.plan(net, from, to, when, news.shut);
+  const wall = block(news);
+  if (news.shut.length || wall) {
+    got = Router.plan(net, from, to, when, news.shut, wall);
     if (!got.options.length && usual.options.length) {
-      const names = news.shut.filter(id => usual.options.some(o => o.journey.steps.some(s => !s.walk && s.lines.includes(id))));
+      const names = news.shut.filter(id => usual.options.some(o => o.journey.steps.some(s => !s.walk && s.lines.includes(id)))), why = whyNot(news, usual.options[0].journey);
       got = usual;
-      notes.push({ strong: true, text: `${names.map(lineName).join(' and ') || 'A line you need'} closed, and there is no way round it on this map. This is the usual route for when it’s running.` });
+      notes.push({ strong: true, text: `${names.length ? names.map(lineName).join(' and ') + ' closed' : why.length ? why.join(' ').replace(/\.$/, '') : 'A line you need is closed'}, and there is no way round it on this map. This is the usual route for when it’s running.` });
     } else if (usual.options.length) {
       const hit = news.shut.filter(id => usesOnly(usual.options[0].journey, id));
-      if (hit.length) notes.push({ strong: true, text: `${hit.map(lineName).join(' and ')} closed. Go ${viaText(got.options[0].journey)}.` });
+      const why = hit.map(id => `${lineName(id)} closed.`).concat(whyNot(news, usual.options[0].journey));
+      if (why.length) notes.push({ strong: true, text: `${why.join(' ')} Go ${viaText(got.options[0].journey)}.` });
     }
   }
   if (got.rushOnly) notes.push({ text: 'Part of this route only runs in weekday rush hours, about 6:30 to 9:30 and 16:00 to 19:00.' });
@@ -130,7 +162,7 @@ function fromTfl(j, now, from, to) {
     const passed = [start, ...stops.slice(0, -1).map(s => net.byId.get(s.id)), dest].filter(x => typeof x === 'number');
     const n = Math.max(1, stops.length);
     steps.push({ from: start, to: dest, lines: [id], heads: opt.directions && opt.directions[0] ? [tidy(opt.directions[0])] : [],
-      mins, stops: n, least: n, most: n, stations: passed.filter((x, i) => x !== passed[i - 1]), leaves: l.departureTime.slice(11, 16), arrives: l.arrivalTime.slice(11, 16), get: stand(l.departurePoint), off: stand(l.arrivalPoint), path: byBus ? thin(l.path.lineString) : null });
+      mins, stops: n, least: n, most: n, stations: passed.filter((x, i) => x !== passed[i - 1]), leaves: l.departureTime.slice(11, 16), arrives: l.arrivalTime.slice(11, 16), get: stand(l.departurePoint), off: stand(l.arrivalPoint), calls: !byBus, path: byBus ? thin(l.path.lineString) : null });
     at = dest;
   }
   const trains = steps.filter(s => !s.walk);
@@ -141,6 +173,8 @@ function fromTfl(j, now, from, to) {
     begin, stops: trains.reduce((t, s) => t + s.stops, 0), changes: Math.max(0, trains.length - 1), steps, trains: trains.length,
     key: steps.map(s => (s.walk ? 'w' : s.lines[0]) + nameOf(s.from) + '-' + nameOf(s.to)).join('|') };
 }
+/* leave out journeys through a closed stretch, unless TfL has nothing else */
+const avoidShut = (news, list) => { const good = list.filter(j => !crosses(news, j)); return good.length ? good : list; };
 async function planLive(from, to, offline) {
   const guide = offline.options.length ? offline.options[0].journey : null;
   const trains = guide ? guide.steps.filter(s => !s.walk) : [];
@@ -166,7 +200,7 @@ async function planLive(from, to, offline) {
       const old = best.get(j.key);
       if (!old || j.mins < old.mins) best.set(j.key, j);
     }));
-    return [...best.values()].filter(j => !news.shut.some(id => usesOnly(j, id)));
+    return avoidShut(news, [...best.values()].filter(j => !news.shut.some(id => usesOnly(j, id))));
   };
   let open = sort(answers, must), wide = false;
   if (!open.length) {
@@ -178,8 +212,8 @@ async function planLive(from, to, offline) {
   if (wide) notes.push({ strong: true, text: 'The usual trains can’t get you there right now, probably because of a closure. TfL suggests this instead.' });
   const usual = offline.usual.options[0];
   if (usual && !wide) {
-    const gone = [...news.shut, ...news.part].filter(id => usesOnly(usual.journey, id) && !usesOnly(top, id));
-    if (gone.length) notes.push({ strong: true, text: gone.map(id => `${lineName(id)} ${news.shut.includes(id) ? '' : 'part '}closed.`).join(' ') + ` Go ${viaText(top)}.` });
+    const gone = news.shut.filter(id => usesOnly(usual.journey, id) && !usesOnly(top, id)).map(id => `${lineName(id)} closed.`).concat(crosses(news, top) ? [] : whyNot(news, usual.journey));
+    if (gone.length) notes.push({ strong: true, text: `${gone.join(' ')} Go ${viaText(top)}.` });
   }
   if (top.begin - now > 45 * 60000) {
     const day = Math.floor(top.begin / 864e5) - Math.floor(now / 864e5);
@@ -204,6 +238,7 @@ async function planRoute() {
   const way = rideNow();
   if (way !== 'train' || !isStation(from) || !isStation(to)) return planAny(no, way);
   const a = stations.indexOf(from), b = stations.indexOf(to);
+  if (lineNews().closed.has(a) || lineNews().closed.has(b)) return planAny(no, 'all');
   let offline = planOffline(a, b);
   const walk = net.walks[a].find(w => w[0] === b);
   const put = (result, source) => {
@@ -221,11 +256,13 @@ async function planRoute() {
   try {
     await fetchLive().catch(() => null);
     if (no !== planNo) return;
+    if (lineNews().closed.has(a) || lineNews().closed.has(b)) return planAny(no, 'all');
     offline = planOffline(a, b);
     const live = await planLive(a, b, offline);
     if (no !== planNo) return;
     // the last train has gone, so see what buses and taxis can do
-    if (!ride && (live ? live.options[0].journey.begin - londonNow() > 40 * 60000 : lineNews().shut.length || offline.night)) return planAny(no, 'all');
+    if (!ride && (live ? live.options[0].journey.begin - londonNow() > 40 * 60000 || crosses(lineNews(), live.options[0].journey) : lineNews().shut.length || offline.night)) return planAny(no, 'all');
+    if (live && crosses(lineNews(), live.options[0].journey)) live.notes.unshift({ strong: true, text: stillGoes(live.options[0].journey) });
     if (live) put(live, `Live from TfL, ${clockText(Date.now())}`);
     else typical({ ...offline, notes: [...offline.notes, { strong: true, text: 'TfL can’t find a way there right now. This is the usual route, so check before you set off.' }] }, 'No live times right now');
     fitTrip();
@@ -287,7 +324,14 @@ function stepList(j, news) {
       text.append(el('span', '', `${s.leaves ? s.leaves + ', ' : ''}${stops}, ${j.live ? '' : 'about '}${howLong(s.mins)}`));
       if (!LINE_NAMES[s.lines[0]] && !/bus/.test(s.lines[0])) text.append(el('small', '', 'This train isn’t drawn on the map'));
       if (s.perHour && s.perHour <= 4) text.append(el('small', '', `Trains about every ${Math.round(60 / s.perHour)} min`));
-      for (const id of s.lines) if (news.other[id]) text.append(el('small', 'bad', `${lineName(id)}: ${news.other[id].replace(/ · /g, ', ')}`));
+      if (news.exits.has(s.from)) text.append(el('small', 'bad', news.exits.get(s.from)));
+      for (const id of s.lines) if (news.other[id]) {
+        const all = news.bad[id] || [], mine = problems(news, id, s), sure = s.calls ? (s.stations || []).length === s.stops + 1 : true;
+        if (!all.length) text.append(el('small', 'bad', `${lineName(id)}: ${news.other[id].replace(/ · /g, ', ')}`));
+        else if (mine.length) for (const t of new Set(mine.map(b => `${lineName(id)}: ${b.what.toLowerCase()} ${b.at.size < 2 ? '' : whereabouts(b) + ', on your way'}`.trim()))) text.append(el('small', 'bad', t));
+        else if (!sure) text.append(el('small', 'bad', `${lineName(id)}: ${news.other[id].replace(/ · /g, ', ')} ${whereabouts(all[0])}`));
+        else text.append(el('small', '', `${lineName(id)}: ${[...new Set(all.map(b => b.what.toLowerCase()))].join(' and ')} elsewhere. Doesn’t affect you`));
+      }
     }
     li.append(bar, text);
     ol.append(li);
@@ -444,10 +488,11 @@ function drawList(which) {
   showList(which);
   const no = ++listNo;
   // postcodes, towns and streets take a moment longer to look up
-  if (norm(text).length > 2) findPlaces(text).then(got => {
+  if (norm(text).length > 1) findPlaces(text).then(got => {
     if (no !== listNo || typing !== which) return;
     const at = onRow;
-    list = list.slice(0, 6).concat(got.more.map(p => ({ p, text: p.name, note: p.note })));
+    const spots = got.more.map(p => ({ p, text: p.name, note: p.note }));
+    list = got.first ? spots.concat(list.slice(0, 6)) : list.slice(0, 6).concat(spots);
     showList(which, got.say);
     if (at > 0 && at < list.length) { onRow = at; markRow(which); }
   }).catch(() => {});

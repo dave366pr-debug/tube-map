@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -148,13 +148,14 @@ function render() {
   ul.hidden = !norm(text);
   $('q').setAttribute('aria-expanded', String(!ul.hidden));
   mark();
+  famousRows(text);
 }
 function mark() {
   [...$('results').children].forEach((li, i) => {
     li.classList.toggle('on', i === active);
     if (hits.length) li.setAttribute('aria-selected', String(i === active));
   });
-  if (active >= 0) { $('q').setAttribute('aria-activedescendant', 'r' + active); $('r' + active).scrollIntoView({ block: 'nearest' }); }
+  if (active >= 0 && hits.length) { $('q').setAttribute('aria-activedescendant', 'r' + active); $('r' + active).scrollIntoView({ block: 'nearest' }); }
   else $('q').removeAttribute('aria-activedescendant');
 }
 function closeResults() {
@@ -182,7 +183,7 @@ $('q').addEventListener('blur', () => setTimeout(() => {
 $('q').addEventListener('input', () => { typed = true; render(); });
 $('q').addEventListener('focus', () => { if ($('q').value) { $('q').select(); render(); } });
 $('q').addEventListener('keydown', e => {
-  if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) pick(hits[active]); }
+  if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) pick(hits[active]); else { const li = $('results').querySelector('li[data-famous]'); if (li) li.click(); } }
   else if (e.key === 'Escape') closeResults();
   else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length) {
     e.preventDefault();
@@ -427,18 +428,23 @@ const readSaved = () => { try { return JSON.parse(localStorage.getItem('live'));
 /* Asks TfL how every line is doing, and keeps the answer for when there is no signal. */
 async function fetchLive() {
   const [lines, points] = await Promise.all([
-    tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status'),
+    tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status?detail=true'),
     tfl('StopPoint/Mode/tube,dlr,overground,elizabeth-line,tram/Disruption').catch(() => null)
   ]);
   const data = { at: Date.now(), lines: lines.map(l => {
     const st = l.lineStatuses.filter(s => ![10, 18].includes(s.statusSeverity));
     return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
-      why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))] };
-  }), stations: null };
+      why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))],
+      // which stations each problem covers, so a route can be checked against it
+      bad: st.map(s => ({ what: s.statusSeverityDescription, why: (s.reason || '').trim(), ids: ((s.disruption || {}).affectedStops || []).map(p => p.naptanId || p.id).filter(Boolean) })) };
+  }), stations: null, closed: [], exits: [] };
   if (points) {
     const seen = new Map(), now = Date.now();
     for (const p of points) {
-      const text = (p.description || '').trim();
+      const text = (p.description || '').trim(), on = !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now);
+      const id = p.stationAtcoCode || p.atcoCode;
+      if (on && (/^(Closure|Closed|Station Closed)$/i.test(p.type || '') || (p.type !== 'Part Closure' && /\bstation (?:is |will be |remains )?(?:temporarily )?closed\b/i.test(text)))) data.closed.push(id);
+      else if (on && p.type === 'Exit Only') data.exits.push({ id, text });
       if (text && !seen.has(text) && !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now))
         seen.set(text, { name: (p.commonName || '').replace(/ (Underground|Rail|DLR|Tram) (Station|Stop)$| Station$/, ''), text });
     }

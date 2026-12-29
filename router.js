@@ -31,14 +31,15 @@
 
   // Typical trains that go straight from one station to another, on lines that are running.
   // The passenger is assumed to turn up at random, so waits half the usual gap between trains.
-  function legsFrom(data, use) {
+  function legsFrom(data, use, cut, closed) {
     const pairs = new Map();
     data.P.forEach(([line, perHour, when, stops, times], p) => {
       if (!use(line, when)) return;
       const group = SHARED.includes(data.lines[line]) ? 'S' : line;
       for (let i = 0; i < stops.length - 1; i++) {
         for (let j = i + 1; j < stops.length; j++) {
-          if (stops[j] === stops[i]) break;
+          if (stops[j] === stops[i] || (cut && cut(data.lines[line], stops[j - 1], stops[j]))) break;
+          if (closed && (closed.has(stops[i]) || closed.has(stops[j]))) continue;
           const key = group + ':' + stops[i] + ':' + stops[j];
           let list = pairs.get(key);
           if (!list) pairs.set(key, list = []);
@@ -187,12 +188,13 @@
   }
 
   // avoid: line ids that are closed. Returns {options:[{journey,badges}], rushOnly}
-  function plan(net, from, to, date, avoid) {
+  // block (optional): {key, cut(line, a, b), closed: Set of stations trains don't stop at}
+  function plan(net, from, to, date, avoid, block) {
     if (from === to) return { options: [] };
     const now = clock(date || new Date()), shut = new Set(avoid || []);
     const get = all => {
-      const key = [now.weekend, now.peak, all, [...shut].sort()].join();
-      if (net.cache.key !== key) net.cache = { key, legs: legsFrom(net.data, (l, w) => !shut.has(net.data.lines[l]) && (all || runs(w, now))) };
+      const key = [now.weekend, now.peak, all, [...shut].sort(), block ? block.key : ''].join();
+      if (net.cache.key !== key) net.cache = { key, legs: legsFrom(net.data, (l, w) => !shut.has(net.data.lines[l]) && (all || runs(w, now)), block && block.cut, block && block.closed) };
       return net.cache.legs;
     };
     const tryWith = all => {

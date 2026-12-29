@@ -13,7 +13,7 @@ function drawRide() {
 $('ride').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ride = b.dataset.ride; planRoute(); } });
 
 /* What TfL is told about each end: a station's id, or a spot rounded to about 100 metres. */
-const refOf = p => isStation(p) ? stopId(stations.indexOf(p)) : `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+const refOf = p => isStation(p) && !lineNews().closed.has(stations.indexOf(p)) ? stopId(stations.indexOf(p)) : `${spot(p).lat.toFixed(3)},${spot(p).lon.toFixed(3)}`;
 const endOf = p => isStation(p) ? stations.indexOf(p) : p.name;
 async function askTfl(from, to, way, how = 'leasttime', again = true) {
   try { return (await tfl(`Journey/JourneyResults/${from}/to/${to}?mode=${RIDES[way]}&journeyPreference=${how}`)).journeys || []; }
@@ -81,6 +81,16 @@ async function planTaxi(from, to, way, now, best) {
 }
 const closedFor = j => lineNews().shut.some(id => usesOnly(j, id));
 
+const nearestTo = p => { if (isStation(p)) return { i: stations.indexOf(p), m: 0 }; let best = null; stations.forEach((s, i) => { for (const q of s.geo.entrances || s.geo.points) { const m = metres(p.lat, p.lon, q[0], q[1]); if (!best || m < best.m) best = { i, m }; } }); return best; };
+/* If the way you'd normally go is closed, say so and why this is different. */
+function detour(from, to, top) {
+  const a = nearestTo(from), b = nearestTo(to), news = lineNews();
+  if (a.i === b.i || a.m > 2500 || b.m > 2500) return news.closed.has(b.i) && b.m < 1200 ? [`${nameOf(b.i)} station is closed.`] : [];
+  const usual = Router.plan(net, a.i, b.i, new Date(), []).options[0];
+  if (!usual || (top && crosses(news, top))) return [];
+  const said = news.shut.filter(id => usesOnly(usual.journey, id)).map(id => `${lineName(id)} closed.`).concat(whyNot(news, usual.journey));
+  return [...new Set(said)];
+}
 async function planAny(no, way) {
   const { from, to } = ends, crow = kmFrom(spot(from), spot(to));
   const put = (result, source) => { trip = { notes: [], options: [], pick: 0, ...result, source, way }; drawTrip(); fitTrip(); };
@@ -93,13 +103,21 @@ async function planAny(no, way) {
     const [quick, easy] = await Promise.all([askTfl(a, b, way), askTfl(a, b, way, 'leastinterchange').catch(() => [])]);
     if (no !== planNo) return;
     const now = londonNow(), best = new Map(), notes = [];
-    for (const raw of [...quick, ...easy]) {
-      const j = fromTfl(raw, now, endOf(from), endOf(to));
-      if (closedFor(j)) continue;
-      const old = best.get(j.key);
-      if (!old || j.mins < old.mins) best.set(j.key, j);
+    const add = list => {
+      for (const raw of list) {
+        const j = fromTfl(raw, now, endOf(from), endOf(to));
+        if (closedFor(j)) continue;
+        const old = best.get(j.key);
+        if (!old || j.mins < old.mins) best.set(j.key, j);
+      }
+    };
+    add([...quick, ...easy]);
+    // everything goes through something that's closed, so go round it by bus
+    if (way === 'all' && [...best.values()].every(j => !j.trains || crosses(lineNews(), j))) {
+      add(await askTfl(a, b, 'bus').catch(() => []));
+      if (no !== planNo) return;
     }
-    const rides = [...best.values()].filter(j => j.trains), stroll = crow * 1.3 / 4.8 * 60;
+    const rides = avoidShut(lineNews(), [...best.values()].filter(j => j.trains)), stroll = crow * 1.3 / 4.8 * 60;
     const soon = rides.filter(j => j.mins < 720);   // TfL will happily suggest a bus that runs tomorrow
     let options = Router.choose(soon.length ? soon : rides);
     const top = options[0] && options[0].journey, lastLeg = top && top.steps[top.steps.length - 1];
@@ -113,7 +131,9 @@ async function planAny(no, way) {
     }
     if (stroll < 45) notes.push({ text: `Or just walk: about ${howLong(stroll)}.` });
     if (!options.length) return put({ quiet: true, stopsButton: true, notes: [{ strong: true, text: way === 'bus' ? 'TfL can’t find a way there by bus. Try “Trains and buses”.' : 'TfL can’t find a way there right now. A taxi may be the only way.' }] }, 'No route found');
-    const first = options[0].journey;
+    if (crosses(lineNews(), options[0].journey)) notes.unshift({ strong: true, text: stillGoes(options[0].journey) });
+    const first = options[0].journey, why = way === 'bus' || isNight() ? [] : detour(from, to, first);
+    if (why.length) notes.unshift({ strong: true, text: `${why.join(' ')} Go this way instead.` });
     if (first.begin - now > 40 * 60000) notes.push({ strong: true, text: `Nothing leaves until ${first.leaves}${Math.floor(first.begin / 864e5) > Math.floor(now / 864e5) ? ' tomorrow' : ''}.` });
     put({ options, notes, stopsButton: isNight() }, `Live from TfL, ${clockText(Date.now())}`);
   } catch (e) {
@@ -124,8 +144,7 @@ async function planAny(no, way) {
 /* No signal: go by train between the nearest stations, with typical times. */
 function planNear(from, to, way) {
   if (way === 'bus') return { quiet: true, stopsButton: true, notes: [{ strong: true, text: 'Bus routes need a signal. You can still find your nearest stops and which buses use them.' }] };
-  const close = p => { if (isStation(p)) return { i: stations.indexOf(p), m: 0 }; let best = null; stations.forEach((s, i) => { for (const q of s.geo.entrances || s.geo.points) { const m = metres(p.lat, p.lon, q[0], q[1]); if (!best || m < best.m) best = { i, m }; } }); return best; };
-  const a = close(from), b = close(to), night = isNight();
+  const a = nearestTo(from), b = nearestTo(to), night = isNight();
   if (a.i === b.i) return { quiet: true, stopsButton: true, notes: [{ strong: true, text: `Both ends are closest to ${stations[a.i].name}, so a train won’t help. Bus routes need a signal.` }] };
   const got = planOffline(a.i, b.i);
   const hop = (m, x, y, end) => m > 2500 ? { taxi: true, lines: [], from: x, to: y, ...drive(m / 1000), ...end } : { walk: true, from: x, to: y, mins: m * 1.3 / 80 + 1, stations: [x, y] };

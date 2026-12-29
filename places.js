@@ -83,15 +83,50 @@ async function findStreets(text, most = 12) {
   streets.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   return out.slice(0, towns).concat(streets).slice(0, most);
 }
+const loadFamous = () => once('famous', async () => (await getJSON('data/famous.json')).map(([name, also, lat, lon]) => ({ name, note: 'Famous place', lat, lon, key: norm(name), words: norm(name + ' ' + also).split(' '), all: norm(name + ' ' + also) })));
+const slip = (a, b) => {   // one letter wrong, missing, extra or swapped
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  const x = a.slice(i), y = b.slice(i);
+  return x.slice(1) === y.slice(1) || x === y.slice(1) || x.slice(1) === y || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+};
+async function findFamous(text) {
+  const q = norm(text).replace(/^the (?=.)/, ''), words = q.split(' '), all = await loadFamous();
+  if (q.length < 2) return [];
+  const look = same => all.filter(f => words.every(w => f.words.some(x => same(x, w))));
+  let got = look((x, w) => x.startsWith(w));
+  if (!got.length && q.length > 4) got = look((x, w) => x.startsWith(w) || (w.length > 4 && slip(x, w)));
+  const rank = f => f.key.replace(/^the /, '') === q ? 0 : f.key.replace(/^the /, '').startsWith(q) ? 1 : f.all.includes(q) ? 2 : 3;
+  return got.map(f => ({ f, r: rank(f) })).sort((a, b) => a.r - b.r).slice(0, 5).map(x => ({ ...x.f, r: x.r }));
+}
 /* stations first, then postcodes, towns and streets */
 async function findPlaces(text) {
   const hits = find(text).slice(0, 5);
   let more = [];
+  const famous = await findFamous(text).catch(() => []);
   const post = await findPostcode(text);
-  if (post && post.missing) return { hits, more, say: 'I don’t know that postcode. Check it, or try the street and town.' };
-  if (post) more = [post]; else more = await findStreets(text);
+  if (post && post.missing) return { hits, more: famous, say: 'I don’t know that postcode. Check it, or try the street and town.' };
+  if (post) more = [post]; else more = famous.concat(await findStreets(text)).slice(0, 12);
   const say = /^[a-z]{1,2}\d[a-z\d]? ?\d?[a-z]?$/i.test(text.trim()) ? 'Type the whole postcode' : '';
-  return { hits, more, say };
+  // the station is only the better guess when its name starts with what was typed
+  const first = famous.length > 0 && (!hits.length || !hits[0].key.startsWith(norm(text)));
+  return { hits, more, say, first };
+}
+
+/* famous places in the main search box: tapping one finds the way there */
+let famousNo = 0;
+async function famousRows(text) {
+  const no = ++famousNo, got = norm(text) ? await findFamous(text).catch(() => []) : [];
+  if (no !== famousNo || !got.length || $('results').hidden) return;
+  const ul = $('results'), good = got.filter(f => f.r < 3 || !hits.length), rows = good.map(f => {
+    const li = el('li', '', f.name);
+    li.setAttribute('role', 'option'); li.dataset.famous = '1';
+    li.append(el('small', '', 'Famous place. Tap for the way there'));
+    li.addEventListener('click', () => { typed = false; closeResults(); goTo(f); });
+    return li;
+  });
+  if (!hits.length) ul.replaceChildren();
+  ul.append(...rows);
 }
 
 const readPlaces = () => { try { return JSON.parse(localStorage.getItem('places')) || []; } catch { return []; } };
@@ -149,7 +184,8 @@ $('paddr').addEventListener('input', async () => {
   let got;
   try { got = await findPlaces(text); } catch { got = { hits: find(text).slice(0, 5), more: [], say: 'Addresses aren’t saved on this phone yet. Open the app on Wi-Fi first.' }; }
   if (no !== placeNo) return;
-  const rows = [...got.hits.map(s => ({ s, text: s.name, note: 'Station' })), ...got.more.map(p => ({ p, text: p.name, note: p.note }))];
+  const spots = got.more.map(p => ({ p, text: p.name, note: p.note })), near = got.hits.map(s => ({ s, text: s.name, note: 'Station' }));
+  const rows = got.first ? spots.concat(near) : near.concat(spots);
   rowsFor($('presults'), rows, got.say || (rows.length ? '' : 'Nothing found. Try the postcode.'), r => {
     $('paddr').value = r.text; $('paddr').blur(); ready(r);
   });
