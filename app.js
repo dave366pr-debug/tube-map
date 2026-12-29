@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -18,7 +18,7 @@ function toast(text, ms = 4000) {
 for (const t of ['gesturestart', 'gesturechange', 'gestureend'])
   document.addEventListener(t, e => e.preventDefault(), { passive: false });
 document.addEventListener('touchmove', e => {
-  if (e.touches.length > 1 || !e.target.closest('#results, #q, #livebody, #tripbody, #rresults, #rfrom, #rto')) e.preventDefault();
+  if (e.touches.length > 1 || !e.target.closest('#results, #rresults, .scroll, input')) e.preventDefault();
 }, { passive: false });
 document.addEventListener('dblclick', e => e.preventDefault());
 
@@ -276,6 +276,7 @@ function showCard(n) {
   target = n;
   $('toast').classList.remove('show');
   $('cardname').textContent = n.s.name;
+  $('cardstops').textContent = n.start ? 'Bus stops near me' : 'Bus stops here';
   $('cardroute').textContent = n.start ? 'Route from here' : 'Route to here';
   $('cardfar').textContent = n.d === undefined ? 'Get directions' : distance(n.d) + ' away';
   const at = n.to.join(','), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -322,7 +323,7 @@ function drawCompass() {
   const compass = facing !== null && Date.now() - facingAt < 5000;
   const arrived = d < 25 && here.acc < 60;
   $('cfar').textContent = arrived ? 'You’re here' : distance(d);
-  $('cway').textContent = arrived ? (target.door ? 'The entrance should be close by' : 'The station should be close by')
+  $('cway').textContent = arrived ? (target.other ? `The ${target.other} should be close by` : target.door ? 'The entrance should be close by' : 'The station should be close by')
     : 'Head ' + WINDS[Math.round(b / 45) % 8];
   $('arrow').classList.toggle('off', !compass || arrived);
   if (compass) {
@@ -349,7 +350,7 @@ async function openCompass() {
   let first = true;
   watch = navigator.geolocation.watchPosition(p => {
     lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() };
-    if (first) { first = false; showCard({ s: target.s, start: target.start, ...bestDoor(target.s) }); }
+    if (first && !target.other) { first = false; showCard({ s: target.s, start: target.start, ...bestDoor(target.s) }); }
     here = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
     drawCompass();
   }, e => { denied = e.code === 1; drawCompass(); }, { enableHighAccuracy: true, maximumAge: 5000 });
@@ -370,7 +371,7 @@ function closeCompass() {
   removeEventListener('deviceorientation', onTurn);
   if (wake) wake.release().catch(() => {});
   wake = null;
-  $('point').focus({ preventScroll: true });
+  if (!target.other) $('point').focus({ preventScroll: true });
 }
 $('point').addEventListener('click', openCompass);
 $('cclose').addEventListener('click', closeCompass);

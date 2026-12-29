@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Tube Map</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<!-- Blocks every other website. TfL's own feed is the one exception, used only by Live updates and Route -->
+<!-- Blocks every other website. TfL's own feed is the one exception, used only by Live updates, Route and bus times -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.tfl.gov.uk; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
@@ -67,21 +67,25 @@
   <section id="card" aria-label="Directions" hidden>
     <div id="cardtop"><p role="status"><b id="cardname"></b><span id="cardfar"></span></p>
       <button id="cardclose" type="button" aria-label="Close">&times;</button></div>
-    <button id="cardroute" type="button">Route to here</button>
+    <div id="cardmain"><button id="cardroute" type="button">Route to here</button><button id="cardstops" type="button">Bus stops here</button></div>
     <div id="cardgo"><a id="walk">Walk there</a><button id="point" type="button">Point me there</button></div>
   </section>
   <div id="buttons">
-    <button id="near" type="button">
+    <button id="near" type="button" aria-label="Nearest station">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 3.5 10.6l7.2 2.7 2.7 7.2z"/></svg>
-      <span>Nearest station</span>
+      <span>Nearest</span>
+    </button>
+    <button id="homeopen" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5M6 9.8V20h12V9.8M10 20v-5.5h4V20"/></svg>
+      <span>Get home</span>
     </button>
     <button id="routeopen" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><path d="M8.5 18.5H15a3.5 3.5 0 0 0 0-7H9a3 3 0 0 1 0-6h6.5"/></svg>
       <span>Route</span>
     </button>
-    <button id="liveopen" type="button" aria-expanded="false" aria-controls="live">
+    <button id="liveopen" type="button" aria-label="Live updates" aria-expanded="false" aria-controls="live">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.6"/><path d="M8.2 15.8a5.4 5.4 0 0 1 0-7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 18.6a9.3 9.3 0 0 1 0-13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2"/></svg>
-      <span>Live updates</span>
+      <span>Live</span>
     </button>
   </div>
 </div>
@@ -91,7 +95,7 @@
     <div id="rbox">
       <div id="rrows">
         <div class="rrow"><label for="rfrom">From</label>
-          <input id="rfrom" type="text" inputmode="search" enterkeyhint="done" placeholder="Start station" role="combobox" aria-expanded="false" aria-controls="rresults" aria-autocomplete="list"
+          <input id="rfrom" type="text" inputmode="search" enterkeyhint="done" placeholder="Start" role="combobox" aria-expanded="false" aria-controls="rresults" aria-autocomplete="list"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <button id="rhere" type="button" aria-label="Use my nearest station"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 3.5 10.6l7.2 2.7 2.7 7.2z"/></svg></button></div>
         <div class="rrow"><label for="rto">To</label>
@@ -108,7 +112,8 @@
     <header><p id="tripsource" role="status"></p>
       <button id="triprefresh" type="button">Refresh</button>
       <button id="tripfold" type="button" aria-controls="tripbody" aria-expanded="true">Show map</button></header>
-    <div id="tripbody"></div>
+    <div id="ride" role="group" aria-label="Travel by"><button type="button" data-ride="all">Trains and buses</button><button type="button" data-ride="train">Trains</button><button type="button" data-ride="bus">Buses</button></div>
+    <div id="tripbody" class="scroll"></div>
   </section>
 </div>
 
@@ -122,18 +127,56 @@
   <p id="chint">The arrow points in a straight line. Follow streets and cross safely.</p>
 </section>
 
+<section id="guide" class="full" role="dialog" aria-modal="true" aria-labelledby="gtitle" hidden>
+  <header><p id="gcount"></p><button id="gclose" type="button">Close</button></header>
+  <div id="gbody" class="scroll">
+    <div id="gbadge"></div>
+    <h2 id="gtitle" tabindex="-1"></h2>
+    <p id="gtext"></p>
+    <p id="gleft" role="status" hidden></p>
+    <div id="gdue"></div>
+    <div id="ggo" class="go"></div>
+    <p id="gnext"></p>
+  </div>
+  <footer><button id="gback" type="button">Back</button><button id="gon" type="button">Next</button>
+    <button id="glost" type="button">Missed it or lost? Find a new way from here</button></footer>
+</section>
+
+<section id="stops" class="sheet" aria-labelledby="stopstitle" hidden>
+  <header><h2 id="stopstitle" tabindex="-1"></h2><button id="stopsclose" type="button" aria-label="Close bus stops">&times;</button></header>
+  <div id="stopsbody" class="scroll"></div>
+</section>
+
+<section id="places" class="full" role="dialog" aria-modal="true" aria-labelledby="ptitle" hidden>
+  <header><h2 id="ptitle" tabindex="-1"></h2><button id="pclose" type="button">Close</button></header>
+  <div class="scroll">
+    <label for="pname">Call it</label>
+    <input id="pname" type="text" maxlength="24" placeholder="Home, Mum’s, work…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next">
+    <label for="paddr">Postcode, street and town, or station</label>
+    <input id="paddr" type="text" inputmode="search" enterkeyhint="done" placeholder="Postcode is best" role="combobox" aria-expanded="false" aria-controls="presults" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <ul id="presults" class="suggest" role="listbox" aria-label="Matching places" hidden></ul>
+    <p id="pfound" role="status"></p>
+    <button id="psave" class="wide main" type="button" disabled>Save</button>
+    <p class="note">Saved only on this phone. When you ask for a route, TfL is sent a rough spot, to within about 100 metres, not your address.</p>
+    <div id="plist"></div>
+    <p class="note tiny">Address list: contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026. Source: Office for National Statistics licensed under the Open Government Licence v.3.0. Bus data: powered by TfL Open Data.</p>
+  </div>
+</section>
+
 <section id="live" aria-label="Live updates" hidden>
   <header>
     <div><h2 tabindex="-1">Live updates</h2><p id="livetime" role="status"></p></div>
     <button id="liverefresh" type="button">Refresh</button>
     <button id="liveclose" type="button" aria-label="Close live updates">&times;</button>
   </header>
-  <div id="livebody"></div>
+  <div id="livebody" class="scroll"></div>
 </section>
 
 <script src="lib/openseadragon.min.js"></script>
 <script src="router.js"></script>
 <script src="app.js"></script>
+<script src="places.js"></script>
 <script src="route.js"></script>
+<script src="bus.js"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ const LINE_NAMES = { bakerloo: 'Bakerloo line', central: 'Central line', circle:
 const SHUT = ['Closed', 'Suspended', 'Planned Closure', 'Not Running', 'Bus Service'];
 const PART = ['Part Closure', 'Part Closed', 'Part Suspended'];
 const ends = { from: null, to: null };
-let net = null, netLoading = null, aim = 'from', trip = null, planNo = 0;
+let ride = null, net = null, netLoading = null, aim = 'from', trip = null, planNo = 0;
 
 const lineName = id => LINE_NAMES[id] || (id.startsWith('bus-') ? 'Bus ' + id.slice(4).toUpperCase() : id === 'replacement-bus' ? 'Rail replacement bus' : id.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '));
 const lineList = ids => {
@@ -47,6 +47,8 @@ const clockText = at => {
   const d = new Date(at), time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
 };
+const lineColour = id => COLOURS[id] || (/bus/.test(id) ? '#e1251b' : '#666');
+const miles = km => { const m = km * .621; return m < 1.5 ? 'about a mile' : `about ${Math.round(m)} miles`; };
 const viaText = j => {
   const at = j.steps.filter(s => !s.walk).slice(0, -1).map(s => nameOf(s.to));
   return (at.length ? 'via ' + at.join(' and ') + ', ' : `direct on the ${lineList(j.steps.find(s => !s.walk).lines)}, `) + count(j.stops, 'stop');
@@ -91,18 +93,30 @@ function londonNow() {
   return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`);
 }
 const tidy = n => (n || '').replace(/ (Underground|Rail|DLR|Tram) (Station|Stop)$| Station$/, '');
+/* the road a bus takes, with a point about every 50 metres */
+function thin(text) {
+  try {
+    const out = [], all = JSON.parse(text);
+    all.forEach((p, i) => { const q = out[out.length - 1]; if (!q || i === all.length - 1 || metres(q[0], q[1], p[0], p[1]) > 50) out.push([+p[0].toFixed(5), +p[1].toFixed(5)]); });
+    return out.length > 1 ? out : null;
+  } catch { return null; }
+}
 function fromTfl(j, now, from, to) {
   const steps = [];
   // TfL has several ids and names for big stations, so try the name as well
   const where = (p, fallback) => {
     if (net.byId.has(p.naptanId)) return net.byId.get(p.naptanId);
+    if (p.bus && !/station/i.test(p.commonName || '')) return fallback;
     const n = norm(tidy(p.commonName)).replace(/^london (?!bridge|city|fields)/, '');
     const i = /^(kings cross|st pancras)/.test(n) ? stations.findIndex(s => s.key.startsWith('kings cross')) : stations.findIndex(s => s.key === n);
     return i >= 0 ? i : fallback;
   };
   let at = from;
+  const stand = p => ({ id: p.naptanId, name: (p.commonName || '').replace(/\s+/g, ' '), letter: (p.stopLetter || '').replace(/^->.*/, ''), lat: p.lat, lon: p.lon });
   for (const l of j.legs) {
-    const dest = where(l.arrivalPoint, tidy(l.arrivalPoint.commonName));
+    const byBus = /bus/.test(l.mode.id);
+    if (byBus) l.arrivalPoint.bus = l.departurePoint.bus = true;
+    const dest = where(l.arrivalPoint, tidy((l.arrivalPoint.commonName || '').replace(/\s+/g, ' ')));
     const mins = (Date.parse(l.arrivalTime + 'Z') - Date.parse(l.departureTime + 'Z')) / 60000;
     if (l.mode.id === 'walking') {
       // a walk inside one station is just part of changing trains
@@ -110,13 +124,13 @@ function fromTfl(j, now, from, to) {
       at = dest;
       continue;
     }
-    const start = where(l.departurePoint, at), opt = (l.routeOptions || [])[0] || {};
-    const id = l.mode.id === 'bus' && opt.lineIdentifier ? 'bus-' + opt.lineIdentifier.id : l.mode.id === 'replacement-bus' || !opt.lineIdentifier ? l.mode.id : opt.lineIdentifier.id;
+    const start = where(l.departurePoint, byBus ? tidy(stand(l.departurePoint).name) : at), opt = (l.routeOptions || [])[0] || {};
+    const id = l.mode.id === 'bus' && (opt.lineIdentifier || opt.name) ? 'bus-' + (opt.lineIdentifier ? opt.lineIdentifier.id : opt.name.toLowerCase()) : l.mode.id === 'replacement-bus' || !opt.lineIdentifier ? l.mode.id : opt.lineIdentifier.id;
     const stops = l.path.stopPoints;
     const passed = [start, ...stops.slice(0, -1).map(s => net.byId.get(s.id)), dest].filter(x => typeof x === 'number');
     const n = Math.max(1, stops.length);
     steps.push({ from: start, to: dest, lines: [id], heads: opt.directions && opt.directions[0] ? [tidy(opt.directions[0])] : [],
-      mins, stops: n, least: n, most: n, stations: passed.filter((x, i) => x !== passed[i - 1]), leaves: l.departureTime.slice(11, 16) });
+      mins, stops: n, least: n, most: n, stations: passed.filter((x, i) => x !== passed[i - 1]), leaves: l.departureTime.slice(11, 16), arrives: l.arrivalTime.slice(11, 16), get: stand(l.departurePoint), off: stand(l.arrivalPoint), path: byBus ? thin(l.path.lineString) : null });
     at = dest;
   }
   const trains = steps.filter(s => !s.walk);
@@ -187,6 +201,8 @@ async function planRoute() {
   }
   try { await loadNet(); await mapReady.promise; } catch { return toast('The route finder could not load. Close and reopen the app.', 5000); }
   if (no !== planNo) return;
+  const way = rideNow();
+  if (way !== 'train' || !isStation(from) || !isStation(to)) return planAny(no, way);
   const a = stations.indexOf(from), b = stations.indexOf(to);
   let offline = planOffline(a, b);
   const walk = net.walks[a].find(w => w[0] === b);
@@ -208,6 +224,8 @@ async function planRoute() {
     offline = planOffline(a, b);
     const live = await planLive(a, b, offline);
     if (no !== planNo) return;
+    // the last train has gone, so see what buses and taxis can do
+    if (!ride && (live ? live.options[0].journey.begin - londonNow() > 40 * 60000 : lineNews().shut.length || offline.night)) return planAny(no, 'all');
     if (live) put(live, `Live from TfL, ${clockText(Date.now())}`);
     else typical({ ...offline, notes: [...offline.notes, { strong: true, text: 'TfL can’t find a way there right now. This is the usual route, so check before you set off.' }] }, 'No live times right now');
     fitTrip();
@@ -220,10 +238,11 @@ async function planRoute() {
 function drawTrip() {
   $('trip').hidden = false;
   $('tripsource').textContent = trip.source;
+  drawRide();
   const body = $('tripbody'), news = lineNews(), out = [];
   for (const n of trip.notes) out.push(el('p', n.strong ? 'warn strong' : 'warn', n.text));
   if (trip.walk) out.push(el('p', 'warn', `Or just walk: about ${howLong(trip.walk)}.`));
-  if (!trip.options.length) out.push(el('p', 'warn strong', 'No route found between these stations.'));
+  if (!trip.options.length && !trip.quiet) out.push(el('p', 'warn strong', 'No route found between these stations.'));
   trip.options.forEach((o, i) => {
     const j = o.journey, on = i === trip.pick, box = el('div', on ? 'option on' : 'option');
     const head = el('button', 'optionhead');
@@ -233,15 +252,17 @@ function drawTrip() {
     head.append(el('b', '', j.live ? `${howLong(j.length)}` : `About ${howLong(j.mins)}`));
     head.append(el('span', '', `${changesText(j.changes)}, ${count(j.stops, 'stop')}` + (j.live ? `. Leave ${j.leaves}, arrive ${j.arrives}` : '')));
     const strip = el('div', 'strip');
-    j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : ''); if (!s.walk) c.style.background = COLOURS[s.lines[0]] || '#666'; c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });
+    j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : ''); if (!s.walk && !s.taxi) c.style.background = lineColour(s.lines[0]); c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });
     head.append(strip);
     if (!on) head.append(el('em', '', 'Tap to see this route'));
     head.addEventListener('click', () => { trip.pick = i; drawTrip(); fitTrip(); });
     box.append(head);
+    if (on && j.live) { const b = el('button', 'wide main', 'Guide me, one step at a time'); b.type = 'button'; b.addEventListener('click', () => startGuide(j)); box.append(b); }
     if (on) box.append(stepList(j, news));
     out.push(box);
   });
   if (trip.options.some(o => o.journey.steps.some(s => !s.walk && s.lines[0] === 'thameslink'))) out.push(el('p', 'warn', 'Thameslink isn’t run by TfL, so Live updates doesn’t cover it.'));
+  if (trip.stopsButton) { const b = el('button', 'wide', 'Bus stops near the start'); b.type = 'button'; b.addEventListener('click', () => { const p = spot(ends.from); openStops(p.lat, p.lon, ends.from.here ? 'Bus stops near you' : `Bus stops near ${ends.from.name}`); }); out.push(b); }
   const top = body.scrollTop;
   body.replaceChildren(...out);
   body.scrollTop = top;
@@ -250,19 +271,21 @@ function drawTrip() {
 function stepList(j, news) {
   const ol = el('ol', 'steps');
   j.steps.forEach((s, i) => {
-    const li = el('li'), bar = el('i', s.walk ? 'foot' : ''), prev = j.steps[i - 1];
-    if (!s.walk) bar.style.background = COLOURS[s.lines[0]] || '#666';
+    const li = el('li'), bar = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : ''), prev = j.steps[i - 1];
+    if (!s.walk && !s.taxi) bar.style.background = lineColour(s.lines[0]);
     const text = el('div');
     text.append(el('b', '', nameOf(s.from)));
     if (s.walk) text.append(el('span', '', `Walk to ${nameOf(s.to)}, about ${howLong(s.mins)}`));
+    else if (s.taxi) text.append(el('span', '', `Taxi or Uber to ${nameOf(s.to)}, ${miles(s.km)}, roughly ${howLong(s.mins)}`), uberLink(s));
     else {
       if (prev && !prev.walk) text.append(el('small', '', 'Change here' + (s.change ? `, about ${howLong(s.change)}` : '')));
+      if (/bus/.test(s.lines[0]) && s.get && s.get.letter) text.append(el('span', 'at', `Get on at Stop ${s.get.letter}`));
       const heads = s.heads.map(nameOf);
       const towards = !heads.length ? '' : ' towards ' + (heads.length > 3 ? heads.slice(0, 2).join(', ') + ' or others' : heads.length > 1 ? heads.slice(0, -1).join(', ') + ' or ' + heads[heads.length - 1] : heads[0]);
       text.append(el('span', '', lineList(s.lines) + towards));
       const stops = s.least !== s.most ? `${s.least} ${s.most - s.least === 1 ? 'or' : 'to'} ${s.most} stops` : count(s.stops, 'stop');
       text.append(el('span', '', `${s.leaves ? s.leaves + ', ' : ''}${stops}, ${j.live ? '' : 'about '}${howLong(s.mins)}`));
-      if (!LINE_NAMES[s.lines[0]]) text.append(el('small', '', /bus/.test(s.lines[0]) ? 'Look for the bus stop outside' : 'This train isn’t drawn on the map'));
+      if (!LINE_NAMES[s.lines[0]] && !/bus/.test(s.lines[0])) text.append(el('small', '', 'This train isn’t drawn on the map'));
       if (s.perHour && s.perHour <= 4) text.append(el('small', '', `Trains about every ${Math.round(60 / s.perHour)} min`));
       for (const id of s.lines) if (news.other[id]) text.append(el('small', 'bad', `${lineName(id)}: ${news.other[id].replace(/ · /g, ', ')}`));
     }
@@ -297,9 +320,10 @@ const middle = i => { const s = stations[i]; return s.marks[0] || [s.box[0] + s.
 function trace(j) {
   const parts = [], names = new Set();
   for (const s of j.steps) {
-    const st = s.stations.filter(x => typeof x === 'number');
+    const st = (s.stations || []).filter(x => typeof x === 'number');
     st.forEach(x => names.add(x));
     if (st.length < 2) continue;
+    if (s.taxi || /bus/.test(s.lines && s.lines[0])) continue;   // the Tube map can't show streets
     if (s.walk || !LINE_NAMES[s.lines[0]]) { parts.push({ walk: true, pts: [middle(st[0]), middle(st[st.length - 1])], from: st[0], to: st[st.length - 1] }); continue; }
     const pts = [];
     for (let i = 1; i < st.length; i++) {
@@ -333,7 +357,7 @@ function trace(j) {
 let lit = null;
 function drawTrace() {
   const o = trip && !$('planner').hidden && trip.options[trip.pick];
-  if (!o) lit = null; else if (!lit || lit.journey !== o.journey) lit = { journey: o.journey, ...trace(o.journey) };
+  if (!o) lit = null; else if (!lit || lit.journey !== o.journey) { lit = { journey: o.journey, ...trace(o.journey) }; if (lit.parts.every(p => p.walk)) lit = null; }
   paint();
 }
 function paint() {
@@ -392,10 +416,10 @@ mapReady.promise.then(() => {
 
 /* ---------- choosing From and To ---------- */
 const box = which => $(which === 'from' ? 'rfrom' : 'rto');
-let list = [], onRow = -1, typing = null;
+let list = [], listNo = 0, onRow = -1, typing = null;
 function hint() {
   $('rhint').hidden = !!(ends.from && ends.to) || !$('rresults').hidden;
-  $('rhint').textContent = aim === 'to' && ends.from ? 'Now type where you’re going, or tap it on the map' : 'Type a station, or tap it on the map';
+  $('rhint').textContent = aim === 'to' && ends.from ? 'Where to? Type a station, postcode or street, or tap the map' : 'Type a station, postcode or street, or tap the map';
 }
 function setEnd(which, s, stay) {
   ends[which] = s;
@@ -415,16 +439,32 @@ function closeList() {
 function drawList(which) {
   const text = box(which).value;
   list = find(text).slice(0, 30).map(s => ({ s, text: s.name }));
-  if (!norm(text)) list = which === 'from' ? [{ here: true, text: 'Use my nearest station' }] : [];
+  if (!norm(text)) list = (which === 'from' ? [{ here: true, text: 'Where I am now' }] : []).concat(readPlaces().map(p => ({ p: savedPlace(p), text: p.name, note: p.station || p.label })),
+    which === 'to' ? [{ add: true, text: readPlaces().length ? 'Save another place' : 'Save home or another place' }] : []);
+  showList(which);
+  const no = ++listNo;
+  // postcodes, towns and streets take a moment longer to look up
+  if (norm(text).length > 2) findPlaces(text).then(got => {
+    if (no !== listNo || typing !== which) return;
+    const at = onRow;
+    list = list.slice(0, 6).concat(got.more.map(p => ({ p, text: p.name, note: p.note })));
+    showList(which, got.say);
+    if (at > 0 && at < list.length) { onRow = at; markRow(which); }
+  }).catch(() => {});
+}
+function showList(which, say) {
+  const text = box(which).value;
   onRow = list.length ? 0 : -1;
   const rows = list.map((r, i) => {
     const li = el('li', '', r.text);
+    if (r.note) li.append(el('small', '', r.note));
     li.id = 'rr' + i; li.setAttribute('role', 'option');
     // act before the box loses focus
     li.addEventListener('click', () => choose(which, r));
     return li;
   });
-  $('rresults').replaceChildren(...(rows.length ? rows : [el('li', 'none', 'No station with that name')]));
+  $('rresults').replaceChildren(...(rows.length ? rows : [el('li', 'none', say || 'Nothing with that name')]));
+  if (rows.length && say) $('rresults').append(el('li', 'none', say));
   $('rresults').hidden = !rows.length && !norm(text);
   $('rresults').scrollTop = 0;
   box(which).setAttribute('aria-expanded', String(!$('rresults').hidden));
@@ -437,12 +477,15 @@ function markRow(which) {
 }
 function choose(which, r) {
   typing = null;
-  if (r.here) { closeList(); hint(); fromHere(); } else setEnd(which, r.s);
+  if (r.here) { closeList(); hint(); fromHere(); }
+  else if (r.add) { closeList(); openPlaces(readPlaces().length ? '' : 'Home', p => setEnd(which, p)); }
+  else setEnd(which, r.s || r.p);
 }
-function fromHere() { locate(n => { if (!$('planner').hidden) setEnd('from', n.s); }); }
+const hereNow = () => ({ name: 'Where you are', here: true, lat: lastFix.lat, lon: lastFix.lon });
+function fromHere() { locate(() => { if (!$('planner').hidden) setEnd('from', hereNow()); }); }
 for (const which of ['from', 'to']) {
   const q = box(which);
-  q.addEventListener('focus', () => { aim = which; cancelLocate(); q.select(); if (!ends[which] || q.value !== ends[which].name) drawList(which); else { $('rresults').hidden = true; if (which === 'from') { list = [{ here: true, text: 'Use my nearest station' }]; } hint(); } });
+  q.addEventListener('focus', () => { aim = which; cancelLocate(); q.select(); if (!ends[which] || q.value !== ends[which].name) drawList(which); else { $('rresults').hidden = true; hint(); } });
   q.addEventListener('input', () => { typing = which; drawList(which); });
   q.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); if (typing === which && list[onRow]) choose(which, list[onRow]); else q.blur(); }
@@ -478,11 +521,11 @@ function openRoute(from, to) {
   $('planner').hidden = false;
   document.body.classList.add('routing');
   fold(false);
+  ride = null;
   loadNet().catch(() => {});
   if (from !== undefined || to !== undefined) { setEnd('from', from || null, true); setEnd('to', to || null, true); }
   if (!ends.from && lastFix && Date.now() - lastFix.at < 300000) {
-    const n = nearest(lastFix.lat, lastFix.lon);
-    if (n && n.s !== ends.to) setEnd('from', n.s, true);
+    setEnd('from', hereNow(), true);
   }
   aim = !ends.from ? 'from' : !ends.to ? 'to' : null;
   hint();
@@ -490,7 +533,7 @@ function openRoute(from, to) {
 }
 function closeRoute() {
   planNo++;
-  typing = null; cancelLocate(); closeList();
+  typing = null; listNo++; cancelLocate(); closeList();
   $('planner').hidden = true;
   document.body.classList.remove('routing');
   drawTrace();
@@ -499,4 +542,4 @@ function closeRoute() {
 $('routeopen').addEventListener('click', () => openRoute());
 $('rclose').addEventListener('click', closeRoute);
 $('cardroute').addEventListener('click', () => target.start ? openRoute(target.s, null) : openRoute(null, target.s));
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('planner').hidden) closeRoute(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('planner').hidden && $('places').hidden && $('stops').hidden && $('guide').hidden && $('compass').hidden) closeRoute(); });
