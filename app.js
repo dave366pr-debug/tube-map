@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -18,7 +18,7 @@ function toast(text, ms = 4000) {
 for (const t of ['gesturestart', 'gesturechange', 'gestureend'])
   document.addEventListener(t, e => e.preventDefault(), { passive: false });
 document.addEventListener('touchmove', e => {
-  if (e.touches.length > 1 || !e.target.closest('#results, #q, #livebody')) e.preventDefault();
+  if (e.touches.length > 1 || !e.target.closest('#results, #q, #livebody, #tripbody, #rresults, #rfrom, #rto')) e.preventDefault();
 }, { passive: false });
 document.addEventListener('dblclick', e => e.preventDefault());
 
@@ -65,13 +65,13 @@ async function start() {
   });
   /* tap a station name or its circle; wait a moment in case it is a double-tap zoom */
   let listWasOpen = false, tapTimer;
-  viewer.addHandler('canvas-press', () => { listWasOpen = !$('results').hidden; closeResults(); });
+  viewer.addHandler('canvas-press', () => { listWasOpen = !$('results').hidden || !$('rresults').hidden; closeResults(); if (!$('planner').hidden) { closeList(); hint(); } });
   viewer.addHandler('canvas-double-click', () => clearTimeout(tapTimer));
   viewer.addHandler('canvas-click', e => {
     clearTimeout(tapTimer);
     if (!e.quick || listWasOpen) return;
     const s = stationAt(e.position);
-    if (s) tapTimer = setTimeout(() => pick(s, true), 320);
+    if (s) tapTimer = setTimeout(() => $('planner').hidden ? pick(s, true) : routeTap(s), 320);
   });
 }
 /* x, y, width are in full-size map pixels */
@@ -100,8 +100,12 @@ async function show(s, keepZoom) {
   if (pulse) viewer.removeOverlay(pulse);
   const [x, y, w, h] = s.box;
   const wide = Math.max(meta.stationView, w * 1.6), now = viewer.viewport.getBounds().width * meta.width;
-  if (keepZoom && now < wide * 1.8) viewer.viewport.panTo(new OpenSeadragon.Point((x + w / 2) / meta.width, (y + h / 2) / meta.width));
-  else lookAt(x + w / 2, y + h / 2, wide);
+  const stay = keepZoom && now < wide * 1.8, tall = innerHeight > innerWidth;
+  // keep the station in the clear space between the search box and the card
+  const up = tall && !$('card').hidden ? (innerHeight - $('card').getBoundingClientRect().top - $('top').getBoundingClientRect().bottom) / 2 : 0;
+  const cy = y + h / 2 + up * (stay ? now : wide) / innerWidth;
+  if (stay) viewer.viewport.panTo(new OpenSeadragon.Point((x + w / 2) / meta.width, cy / meta.width));
+  else lookAt(x + w / 2, cy, wide);
   pulse = document.createElement('div');
   pulse.className = 'pulse';
   pulse.dataset.station = s.name;
@@ -209,7 +213,7 @@ const NO_FIX = 'No location signal, use search instead';
 let lastFix = null, locating = false, cancelLocate = () => {};
 /* After 10 seconds it says there is no signal yet, but keeps trying quietly:
    without internet the first GPS fix can take much longer. */
-async function locate() {
+async function locate(then) {
   if (locating) return;
   if (!navigator.geolocation) return toast(NO_FIX, 5000);
   locating = true;
@@ -229,6 +233,9 @@ async function locate() {
   const ok = finish(p => {
     const n = nearest(p.coords.latitude, p.coords.longitude);
     if (!n) return toast(NO_FIX, 5000);
+    $('toast').classList.remove('show');
+    if (then) return then(n);
+    n.start = true;
     $('q').value = n.s.name;
     $('clear').hidden = false;
     showCard(n);
@@ -249,7 +256,7 @@ async function locate() {
   notice = setTimeout(() => toast('No location signal yet, still trying. Use search instead if you prefer', 0), asking ? 30000 : 10000);
   guard = setTimeout(fail, asking ? 90000 : 50000);
 }
-$('near').addEventListener('click', locate);
+$('near').addEventListener('click', () => locate());
 
 /* ---------- getting there ---------- */
 let target = null;
@@ -269,6 +276,7 @@ function showCard(n) {
   target = n;
   $('toast').classList.remove('show');
   $('cardname').textContent = n.s.name;
+  $('cardroute').textContent = n.start ? 'Route from here' : 'Route to here';
   $('cardfar').textContent = n.d === undefined ? 'Get directions' : distance(n.d) + ' away';
   const at = n.to.join(','), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   // Apple Maps can walk you there with no signal once London is downloaded in it
@@ -341,7 +349,7 @@ async function openCompass() {
   let first = true;
   watch = navigator.geolocation.watchPosition(p => {
     lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() };
-    if (first) { first = false; showCard({ s: target.s, ...bestDoor(target.s) }); }
+    if (first) { first = false; showCard({ s: target.s, start: target.start, ...bestDoor(target.s) }); }
     here = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
     drawCompass();
   }, e => { denied = e.code === 1; drawCompass(); }, { enableHighAccuracy: true, maximumAge: 5000 });
@@ -398,12 +406,12 @@ async function offline() {
   try { await navigator.storage.persist(); } catch {}
 }
 
-/* ---------- live updates (the only part that uses the internet) ---------- */
+/* ---------- live updates (shared with the route finder: the only parts that use the internet) ---------- */
 const TFL = 'https://api.tfl.gov.uk/';
 const COLOURS = { bakerloo: '#b26300', central: '#dc241f', circle: '#ffc80a', district: '#007d32', 'hammersmith-city': '#f589a6',
   jubilee: '#838d93', metropolitan: '#9b0058', northern: '#000', piccadilly: '#0019a8', victoria: '#039be5', 'waterloo-city': '#76d0bd',
   dlr: '#00afad', elizabeth: '#60399e', tram: '#5fb526', 'london-cable-car': '#dc241f', liberty: '#5d6061', lioness: '#ffa600',
-  mildmay: '#006fe6', suffragette: '#18a95d', weaver: '#9b0058', windrush: '#dc241f' };
+  mildmay: '#006fe6', suffragette: '#18a95d', weaver: '#9b0058', windrush: '#dc241f', thameslink: '#d3869b' };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 let liveTimer, liveBusy = false;
 async function tfl(path) {
@@ -415,31 +423,36 @@ async function tfl(path) {
   } finally { clearTimeout(t); }
 }
 const readSaved = () => { try { return JSON.parse(localStorage.getItem('live')); } catch { return null; } };
+/* Asks TfL how every line is doing, and keeps the answer for when there is no signal. */
+async function fetchLive() {
+  const [lines, points] = await Promise.all([
+    tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status'),
+    tfl('StopPoint/Mode/tube,dlr,overground,elizabeth-line,tram/Disruption').catch(() => null)
+  ]);
+  const data = { at: Date.now(), lines: lines.map(l => {
+    const st = l.lineStatuses.filter(s => ![10, 18].includes(s.statusSeverity));
+    return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
+      why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))] };
+  }), stations: null };
+  if (points) {
+    const seen = new Map(), now = Date.now();
+    for (const p of points) {
+      const text = (p.description || '').trim();
+      if (text && !seen.has(text) && !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now))
+        seen.set(text, { name: (p.commonName || '').replace(/ (Underground|Rail|DLR|Tram) (Station|Stop)$| Station$/, ''), text });
+    }
+    data.stations = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  try { localStorage.setItem('live', JSON.stringify(data)); } catch {}
+  return data;
+}
 async function refreshLive() {
   if (liveBusy) return;
   liveBusy = true;
   $('liverefresh').disabled = true;
   $('livetime').textContent = 'Checking TfL…';
   try {
-    const [lines, points] = await Promise.all([
-      tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status'),
-      tfl('StopPoint/Mode/tube,dlr,overground,elizabeth-line,tram/Disruption').catch(() => null)
-    ]);
-    const data = { at: Date.now(), lines: lines.map(l => {
-      const st = l.lineStatuses.filter(s => ![10, 18].includes(s.statusSeverity));
-      return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
-        why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))] };
-    }), stations: null };
-    if (points) {
-      const seen = new Map(), now = Date.now();
-      for (const p of points) {
-        const text = (p.description || '').trim();
-        if (text && !seen.has(text) && !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now))
-          seen.set(text, { name: (p.commonName || '').replace(/ (Underground|Rail|DLR|Tram) (Station|Stop)$| Station$/, ''), text });
-      }
-      data.stations = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
-    }
-    try { localStorage.setItem('live', JSON.stringify(data)); } catch {}
+    const data = await fetchLive();
     drawLive(data, true);
   } catch {
     drawLive(readSaved(), false);
