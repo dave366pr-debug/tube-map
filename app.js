@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });

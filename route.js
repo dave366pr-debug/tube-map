@@ -229,12 +229,13 @@ function drawTrip() {
     const head = el('button', 'optionhead');
     head.type = 'button';
     head.setAttribute('aria-expanded', String(on));
-    head.append(el('small', '', o.badges.join(' · ')));
+    head.append(el('small', '', o.badges.length === 3 ? 'Best route: fastest, fewest changes and fewest stops' : o.badges.join(' and ').replace('and F', 'and f')));
     head.append(el('b', '', j.live ? `${howLong(j.length)}` : `About ${howLong(j.mins)}`));
     head.append(el('span', '', `${changesText(j.changes)}, ${count(j.stops, 'stop')}` + (j.live ? `. Leave ${j.leaves}, arrive ${j.arrives}` : '')));
     const strip = el('div', 'strip');
     j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : ''); if (!s.walk) c.style.background = COLOURS[s.lines[0]] || '#666'; c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });
     head.append(strip);
+    if (!on) head.append(el('em', '', 'Tap to see this route'));
     head.addEventListener('click', () => { trip.pick = i; drawTrip(); fitTrip(); });
     box.append(head);
     if (on) box.append(stepList(j, news));
