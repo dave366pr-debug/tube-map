@@ -11,7 +11,7 @@ const ends = { from: null, to: null };
 let ride = null, net = null, netLoading = null, aim = 'from', trip = null, planNo = 0;
 
 const TRAIN_NAMES = { c2c: 'c2c', crosscountry: 'CrossCountry', 'cross-country': 'CrossCountry' };
-const lineName = id => LINE_NAMES[id] || TRAIN_NAMES[id] || (id.startsWith('bus-') ? 'Bus ' + id.slice(4).toUpperCase() : id === 'replacement-bus' ? 'Rail replacement bus' : id.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '));
+const lineName = id => LINE_NAMES[id] || TRAIN_NAMES[id] || (id.startsWith('bus-') ? 'Bus ' + id.slice(4).toUpperCase() : id === 'replacement-bus' ? 'Rail replacement bus' : id.startsWith('replacement-bus-') ? 'Replacement bus ' + id.slice(16).toUpperCase() : id.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '));
 const lineList = ids => {
   if (ids.length === 1) return lineName(ids[0]);
   const n = ids.map(i => lineName(i).replace(/ line$/, ''));
@@ -57,13 +57,18 @@ function whereabouts(b) {
   const n = [...b.at].map(nameOf);
   return n.length && n.length < 4 ? 'around ' + n.join(', ') : 'on part of the line';
 }
-const blocked = (news, s) => !s.walk && !s.taxi && s.lines.length === 1 ? problems(news, s.lines[0], s).filter(b => PART.includes(b.what) && b.at.size > 1) : [];
+/* closures on this step, but only if every line that could do it is closed there */
+const blocked = (news, s) => {
+  if (s.walk || s.taxi) return [];
+  const all = s.lines.map(line => problems(news, line, s).filter(b => PART.includes(b.what) && b.at.size > 1).map(b => ({ ...b, line })));
+  return all.every(x => x.length) ? all.flat() : [];
+};
 const crosses = (news, j) => j.steps.some(s => blocked(news, s).length || (!s.walk && !s.taxi && !/bus/.test(s.lines[0]) && (news.closed.has(s.from) || news.closed.has(s.to))));
 /* What stops the usual journey today, in words. */
 function whyNot(news, j) {
   const said = [];
   for (const s of j.steps) {
-    for (const b of blocked(news, s)) said.push(`${lineName(s.lines[0])} closed ${whereabouts(b)}.`);
+    for (const b of blocked(news, s)) said.push(`${lineName(b.line)} closed ${whereabouts(b)}.`);
     if (!s.walk && !s.taxi) for (const x of [s.from, s.to]) if (news.closed.has(x)) said.push(`${nameOf(x)} station is closed.`);
   }
   return [...new Set(said)];
@@ -158,7 +163,7 @@ function fromTfl(j, now, from, to) {
       continue;
     }
     const start = where(l.departurePoint, byBus ? tidy(stand(l.departurePoint).name) : at), opt = (l.routeOptions || [])[0] || {};
-    const id = l.mode.id === 'bus' && (opt.lineIdentifier || opt.name) ? 'bus-' + (opt.lineIdentifier ? opt.lineIdentifier.id : opt.name.toLowerCase()) : l.mode.id === 'replacement-bus' || !opt.lineIdentifier ? l.mode.id : opt.lineIdentifier.id;
+    const id = l.mode.id === 'bus' && (opt.lineIdentifier || opt.name) ? 'bus-' + (opt.lineIdentifier ? opt.lineIdentifier.id : opt.name.toLowerCase()) : l.mode.id === 'replacement-bus' ? 'replacement-bus' + (/^Replacement Bus (\S+)$/i.test(opt.name || '') ? '-' + opt.name.split(' ')[2].toLowerCase() : '') : !opt.lineIdentifier ? l.mode.id : opt.lineIdentifier.id;
     const stops = l.path.stopPoints;
     const passed = [start, ...stops.slice(0, -1).map(s => net.byId.get(s.id)), dest].filter(x => typeof x === 'number');
     const n = Math.max(1, stops.length);
@@ -264,8 +269,8 @@ async function planRoute() {
     // the last train has gone, so see what buses and taxis can do
     if (!ride && (live ? live.options[0].journey.begin - londonNow() > 40 * 60000 || crosses(lineNews(), live.options[0].journey) : lineNews().shut.length || offline.night)) return planAny(no, 'all');
     if (live && crosses(lineNews(), live.options[0].journey)) live.notes.unshift({ strong: true, text: stillGoes(live.options[0].journey) });
-    if (live) put(live, `Live from TfL, ${clockText(Date.now())}`);
-    else typical({ ...offline, notes: [...offline.notes, { strong: true, text: 'TfL can’t find a way there right now. This is the usual route, so check before you set off.' }] }, 'No live times right now');
+    if (live) { put(live, `Live from TfL, ${clockText(Date.now())}`); fitTrip(); return addReplacement(no); }
+    typical({ ...offline, notes: [...offline.notes, { strong: true, text: 'TfL can’t find a way there right now. This is the usual route, so check before you set off.' }] }, 'No live times right now');
     fitTrip();
   } catch {
     if (no === planNo) typical(offline, 'Couldn’t reach TfL');

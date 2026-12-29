@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -436,7 +436,7 @@ async function fetchLive() {
     return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
       why: [...new Set(st.map(s => (s.reason || '').trim()).filter(Boolean))],
       // which stations each problem covers, so a route can be checked against it
-      bad: st.map(s => ({ what: s.statusSeverityDescription, why: (s.reason || '').trim(), ids: ((s.disruption || {}).affectedStops || []).map(p => p.naptanId || p.id).filter(Boolean) })) };
+      bad: st.map(s => ({ what: s.statusSeverityDescription, why: (s.reason || '').trim(), more: ((s.disruption || {}).additionalInfo || '').trim(), ids: ((s.disruption || {}).affectedStops || []).map(p => p.naptanId || p.id).filter(Boolean) })) };
   }), stations: null, closed: [], exits: [] };
   if (points) {
     const seen = new Map(), now = Date.now();
