@@ -10,7 +10,8 @@ const PART = ['Part Closure', 'Part Closed', 'Part Suspended'];
 const ends = { from: null, to: null };
 let ride = null, net = null, netLoading = null, aim = 'from', trip = null, planNo = 0;
 
-const lineName = id => LINE_NAMES[id] || (id.startsWith('bus-') ? 'Bus ' + id.slice(4).toUpperCase() : id === 'replacement-bus' ? 'Rail replacement bus' : id.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '));
+const TRAIN_NAMES = { c2c: 'c2c', crosscountry: 'CrossCountry', 'cross-country': 'CrossCountry' };
+const lineName = id => LINE_NAMES[id] || TRAIN_NAMES[id] || (id.startsWith('bus-') ? 'Bus ' + id.slice(4).toUpperCase() : id === 'replacement-bus' ? 'Rail replacement bus' : id.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '));
 const lineList = ids => {
   if (ids.length === 1) return lineName(ids[0]);
   const n = ids.map(i => lineName(i).replace(/ line$/, ''));
@@ -289,7 +290,7 @@ function drawTrip() {
     head.append(el('b', '', j.live ? `${howLong(j.length)}` : `About ${howLong(j.mins)}`));
     head.append(el('span', '', `${changesText(j.changes)}, ${count(j.stops, 'stop')}` + (j.live ? `. Leave ${j.leaves}, arrive ${j.arrives}` : '')));
     const strip = el('div', 'strip');
-    j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : ''); if (!s.walk && !s.taxi) c.style.background = lineColour(s.lines[0]); c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });
+    j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : offMap(s) ? 'rail' : ''); if (!s.walk && !s.taxi && !offMap(s)) c.style.background = lineColour(s.lines[0]); c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });
     head.append(strip);
     if (!on) head.append(el('em', '', 'Tap to see this route'));
     head.addEventListener('click', () => { trip.pick = i; drawTrip(); fitTrip(); });
@@ -308,8 +309,8 @@ function drawTrip() {
 function stepList(j, news) {
   const ol = el('ol', 'steps');
   j.steps.forEach((s, i) => {
-    const li = el('li'), bar = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : ''), prev = j.steps[i - 1];
-    if (!s.walk && !s.taxi) bar.style.background = lineColour(s.lines[0]);
+    const li = el('li'), bar = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : offMap(s) ? 'rail' : ''), prev = j.steps[i - 1];
+    if (!s.walk && !s.taxi && !offMap(s)) bar.style.background = lineColour(s.lines[0]);
     const text = el('div');
     text.append(el('b', '', nameOf(s.from)));
     if (s.walk) text.append(el('span', '', `Walk to ${nameOf(s.to)}, about ${howLong(s.mins)}`));
@@ -322,7 +323,7 @@ function stepList(j, news) {
       text.append(el('span', '', lineList(s.lines) + towards));
       const stops = s.least !== s.most ? `${s.least} ${s.most - s.least === 1 ? 'or' : 'to'} ${s.most} stops` : count(s.stops, 'stop');
       text.append(el('span', '', `${s.leaves ? s.leaves + ', ' : ''}${stops}, ${j.live ? '' : 'about '}${howLong(s.mins)}`));
-      if (!LINE_NAMES[s.lines[0]] && !/bus/.test(s.lines[0])) text.append(el('small', '', 'This train isn’t drawn on the map'));
+      if (!LINE_NAMES[s.lines[0]] && !/bus/.test(s.lines[0])) text.append(el('small', '', 'This train isn’t on the Tube map'));
       if (s.perHour && s.perHour <= 4) text.append(el('small', '', `Trains about every ${Math.round(60 / s.perHour)} min`));
       if (news.exits.has(s.from)) text.append(el('small', 'bad', news.exits.get(s.from)));
       for (const id of s.lines) if (news.other[id]) {
@@ -361,14 +362,46 @@ function stretch(line, a, b) {
   return a < b ? pts : pts.reverse();
 }
 const middle = i => { const s = stations[i]; return s.marks[0] || [s.box[0] + s.box[2] / 2, s.box[1] + s.box[3] / 2]; };
+/* trains that aren't on the Tube map, such as Great Western Railway */
+const offMap = s => !s.walk && !s.taxi && !/bus/.test(s.lines[0]) && !LINE_NAMES[s.lines[0]];
+/* Those trains often run beside a line that is on the map, so follow it when it goes the same way. */
+const BESIDE = ['elizabeth', 'thameslink', 'liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush', 'district', 'metropolitan'];
+function alongside(a, b) {
+  let best = null;
+  for (const [l, , , list] of net.data.P) {
+    const line = net.data.lines[l], x = list.indexOf(a), y = list.indexOf(b, x + 1);
+    if (!BESIDE.includes(line) || x < 0 || y < 0 || (best && best.n <= y - x)) continue;
+    const bits = [];
+    for (let k = x + 1; k <= y; k++) bits.push(stretch(line, list[k - 1], list[k]));
+    if (bits.every(p => p && p.length)) best = { n: y - x, pts: bits.flat() };
+  }
+  if (!best) return null;
+  const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), z = best.pts;
+  let long = 0;
+  for (let i = 1; i < z.length; i++) long += far(z[i - 1], z[i]);
+  return long < 1.7 * far(z[0], z[z.length - 1]) ? z : null;
+}
+/* irons out small wobbles, which show up badly in stripes */
+function smooth(pts, slack = 45) {
+  if (pts.length < 3) return pts;
+  const a = pts[0], z = pts[pts.length - 1], dx = z[0] - a[0], dy = z[1] - a[1], len = Math.hypot(dx, dy) || 1;
+  let far = 0, at = 0;
+  pts.forEach((p, i) => { const d = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / len; if (d > far) { far = d; at = i; } });
+  return far <= slack ? [a, z] : smooth(pts.slice(0, at + 1), slack).slice(0, -1).concat(smooth(pts.slice(at), slack));
+}
 function trace(j) {
   const parts = [], names = new Set();
-  for (const s of j.steps) {
+  for (const [n, s] of j.steps.entries()) {
     const st = (s.stations || []).filter(x => typeof x === 'number');
     st.forEach(x => names.add(x));
     if (st.length < 2) continue;
-    if (s.taxi || /bus/.test(s.lines && s.lines[0])) continue;   // the Tube map can't show streets
-    if (s.walk || !LINE_NAMES[s.lines[0]]) { parts.push({ walk: true, pts: [middle(st[0]), middle(st[st.length - 1])], from: st[0], to: st[st.length - 1] }); continue; }
+    if (s.taxi || (!s.walk && /bus/.test(s.lines[0]))) continue;   // the Tube map can't show streets
+    if (s.walk) { parts.push({ step: n, kind: 'walk', straight: true, pts: [middle(st[0]), middle(st[st.length - 1])], from: st[0], to: st[st.length - 1] }); continue; }
+    if (offMap(s)) {
+      const legs = st.slice(1).map((x, i) => alongside(st[i], x)), whole = legs.every(Boolean);
+      parts.push({ step: n, kind: 'rail', straight: !whole, pts: whole ? smooth(legs.flat()) : [middle(st[0]), middle(st[st.length - 1])], from: st[0], to: st[st.length - 1], label: whole ? '' : lineName(s.lines[0]) });
+      continue;
+    }
     const pts = [];
     for (let i = 1; i < st.length; i++) {
       let got = null;
@@ -384,24 +417,29 @@ function trace(j) {
       }
       pts.push(...(got && got.length ? got : [middle(st[i - 1]), middle(st[i])]));
     }
-    parts.push({ pts, from: st[0], to: st[st.length - 1], colour: COLOURS[s.lines[0]] || '#d3869b' });
+    parts.push({ step: n, pts, from: st[0], to: st[st.length - 1], colour: COLOURS[s.lines[0]] || '#d3869b' });
   }
-  // dots across any part of the trip that isn't drawn on the map, such as a bus
+  // join up any part of the trip that isn't drawn on the map: stripes for trains, dots for walks, nothing for buses
   const first = j.steps[0].from, last = j.steps[j.steps.length - 1].to;
-  const dots = (a, b) => ({ walk: true, pts: [middle(a), middle(b)], from: a, to: b });
+  const gap = (a, b, x, y) => {
+    const on = j.steps.slice(x, y), rides = on.filter(s => !s.walk), kind = !rides.length ? 'walk' : rides.every(offMap) ? 'rail' : 'bus';
+    const via = [...new Set(rides.slice(1).map(s => nameOf(s.from)))];
+    return { step: x, kind, straight: true, pts: [middle(a), middle(b)], from: a, to: b, label: kind !== 'rail' ? '' : via.length ? 'Train via ' + via.join(' and ') : lineName(rides[0].lines[0]) };
+  };
   if (parts.length) {
-    if (typeof first === 'number' && parts[0].from !== first) parts.unshift(dots(first, parts[0].from));
-    for (let i = parts.length - 1; i > 0; i--) if (parts[i - 1].to !== parts[i].from) parts.splice(i, 0, dots(parts[i - 1].to, parts[i].from));
-    if (typeof last === 'number' && parts[parts.length - 1].to !== last) parts.push(dots(parts[parts.length - 1].to, last));
-  } else if (typeof first === 'number' && typeof last === 'number') parts.push(dots(first, last));
-  // walking links start and finish where the trains do
-  parts.forEach((p, i) => { if (p.walk) { const a = parts[i - 1], b = parts[i + 1]; if (a) p.pts[0] = a.pts[a.pts.length - 1]; if (b) p.pts[1] = b.pts[0]; } });
+    if (typeof first === 'number' && parts[0].from !== first) parts.unshift(gap(first, parts[0].from, 0, parts[0].step));
+    for (let i = parts.length - 1; i > 0; i--) if (parts[i - 1].to !== parts[i].from) parts.splice(i, 0, gap(parts[i - 1].to, parts[i].from, parts[i - 1].step + 1, parts[i].step));
+    const z = parts[parts.length - 1];
+    if (typeof last === 'number' && z.to !== last) parts.push(gap(z.to, last, z.step + 1, j.steps.length));
+  } else if (typeof first === 'number' && typeof last === 'number') parts.push(gap(first, last, 0, j.steps.length));
+  // straight links start and finish where the drawn lines do
+  parts.forEach((p, i) => { if (p.straight) { const a = parts[i - 1], b = parts[i + 1]; if (a) p.pts[0] = a.pts[a.pts.length - 1]; if (b) p.pts[1] = b.pts[0]; } });
   return { parts, names: [...names] };
 }
 let lit = null;
 function drawTrace() {
   const o = trip && !$('planner').hidden && trip.options[trip.pick];
-  if (!o) lit = null; else if (!lit || lit.journey !== o.journey) { lit = { journey: o.journey, ...trace(o.journey) }; if (lit.parts.every(p => p.walk)) lit = null; }
+  if (!o) lit = null; else if (!lit || lit.journey !== o.journey) { lit = { journey: o.journey, ...trace(o.journey) }; if (lit.parts.every(p => p.kind === 'walk' || p.kind === 'bus')) lit = null; }
   paint();
 }
 function paint() {
@@ -423,20 +461,59 @@ function paint() {
   c.globalCompositeOperation = 'destination-out';
   c.fillStyle = c.strokeStyle = '#000';
   c.lineWidth = Math.max(118, 11 / k);
-  for (const p of lit.parts) { line(p.pts); c.stroke(); }
+  for (const p of lit.parts) if (p.kind !== 'bus') { line(p.pts); c.stroke(); }
   for (const i of lit.names) { const [x, y, bw, bh] = stations[i].box; c.fillRect(x - 24, y - 24, bw + 48, bh + 48); }
   c.globalCompositeOperation = 'source-over';
   // zoomed out, the real lines are too thin to see, so draw them bolder
-  if (42 * k < 5) for (const p of lit.parts) if (!p.walk) {
+  if (42 * k < 5) for (const p of lit.parts) if (!p.kind) {
     line(p.pts); c.lineWidth = 9 / k; c.strokeStyle = '#fff'; c.stroke();
     line(p.pts); c.lineWidth = 5.5 / k; c.strokeStyle = p.colour; c.stroke();
   }
-  for (const p of lit.parts) if (p.walk) { c.strokeStyle = '#14171c'; c.lineWidth = Math.max(20, 3 / k); c.setLineDash([0, Math.max(44, 7 / k)]); line(p.pts); c.stroke(); c.setLineDash([]); }
+  // railway stripes: a black edge, white inside, then black blocks
+  for (const p of lit.parts) if (p.kind === 'rail') {
+    const wide = Math.max(54, 8 / k), block = Math.max(100, 11 / k);
+    line(p.pts); c.lineWidth = wide + Math.max(24, 4 / k); c.strokeStyle = '#fff'; c.stroke();
+    line(p.pts); c.lineWidth = wide; c.strokeStyle = '#14171c'; c.stroke();
+    c.lineCap = 'butt';
+    line(p.pts); c.lineWidth = wide * .6; c.strokeStyle = '#fff'; c.setLineDash([block, block]); c.stroke(); c.setLineDash([]);
+    c.lineCap = 'round';
+  }
+  for (const p of lit.parts) if (p.kind === 'walk') { c.strokeStyle = '#14171c'; c.lineWidth = Math.max(20, 3 / k); c.setLineDash([0, Math.max(44, 7 / k)]); line(p.pts); c.stroke(); c.setLineDash([]); }
   // the walk between platforms inside a big station
   lit.parts.slice(1).forEach((p, i) => { const q = lit.parts[i].pts; c.strokeStyle = '#14171c'; c.lineWidth = Math.max(20, 3 / k); line([q[q.length - 1], p.pts[0]]); c.stroke(); });
   const ring = (p, r, colour) => { c.beginPath(); c.arc(p[0], p[1], Math.max(r, 7 / k), 0, 7); if (r * k < 7) { c.fillStyle = '#fff'; c.fill(); }; c.lineWidth = Math.max(26, 6 / k); c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = Math.max(16, 3.5 / k); c.strokeStyle = colour; c.stroke(); };
   lit.parts.slice(1).forEach(p => ring(p.pts[0], 62, '#14171c'));
   if (lit.parts.length) { ring(lit.parts[0].pts[0], 74, '#e0007a'); const z = lit.parts[lit.parts.length - 1].pts; ring(z[z.length - 1], 74, '#e0007a'); }
+  if (lit.parts.some(p => p.label)) labels(c, dpr, o, k);
+}
+/* Names the trains that aren't on the Tube map, wherever their line can be seen. */
+function labels(c, dpr, o, k) {
+  const area = clearArea(), done = [];
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.font = '600 13px -apple-system, system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const p of lit.parts) if (p.label) {
+    const [a, b] = p.pts.map(q => [o.x + q[0] * k, o.y + q[1] * k]), half = c.measureText(p.label).width / 2 + 9, seen = [];
+    for (let i = 0; i <= 60; i++) {
+      const x = a[0] + (b[0] - a[0]) * i / 60, y = a[1] + (b[1] - a[1]) * i / 60;
+      if (x > area.x && x < area.x + area.w && y > area.y + 18 && y < area.y + area.h - 18) seen.push([x, y]);
+    }
+    if (!seen.length || half * 2 > area.w - 8) continue;
+    let [x, y] = seen[seen.length >> 1];
+    const long = Math.hypot(seen[seen.length - 1][0] - seen[0][0], seen[seen.length - 1][1] - seen[0][1]);
+    if (long < half * 2 + 50) y += y - 30 > area.y + 14 ? -30 : 30;   // too short to sit on, so go beside it
+    x = Math.min(area.x + area.w - half - 4, Math.max(area.x + half + 4, x));
+    while (done.some(d => Math.abs(d[0] - x) < d[2] + half && Math.abs(d[1] - y) < 28)) y += 28;
+    if (y > area.y + area.h - 14) continue;
+    done.push([x, y, half]);
+    c.beginPath(); c.rect(x - half, y - 12, half * 2, 24);
+    c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.5; c.strokeStyle = '#14171c'; c.lineJoin = 'round'; c.stroke();
+    c.fillStyle = '#14171c'; c.fillText(p.label, x, y + .5);
+  }
+}
+/* the part of the screen the panels don't cover */
+function clearArea() {
+  const top = $('route').getBoundingClientRect(), low = $('trip').getBoundingClientRect(), side = getComputedStyle($('planner')).getPropertyValue('--side').trim() === '1';
+  return side ? { x: top.right, y: 0, w: innerWidth - top.right, h: innerHeight } : { x: 0, y: top.bottom, w: innerWidth, h: Math.max(80, low.top - top.bottom) };
 }
 /* Move the map so the whole route sits in the gap between the panels. */
 function fitTrip() {
@@ -445,8 +522,7 @@ function fitTrip() {
   const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
   for (const p of lit.parts) for (const q of p.pts) grow(q[0], q[1]);
   for (const i of [lit.parts[0].from, lit.parts[lit.parts.length - 1].to]) if (typeof i === 'number') { const b = stations[i].box; grow(b[0], b[1]); grow(b[0] + b[2], b[1] + b[3]); }
-  const top = $('route').getBoundingClientRect(), low = $('trip').getBoundingClientRect(), side = getComputedStyle($('planner')).getPropertyValue('--side').trim() === '1';
-  const area = side ? { x: top.right, y: 0, w: innerWidth - top.right, h: innerHeight } : { x: 0, y: top.bottom, w: innerWidth, h: Math.max(80, low.top - top.bottom) };
+  const area = clearArea();
   const pad = 26, aw = Math.max(60, area.w - 2 * pad), ah = Math.max(60, area.h - 2 * pad);
   const unit = Math.max((x1 - x0) / aw, (y1 - y0) / ah, meta.stationView / innerWidth);   // map pixels for each screen pixel
   const cx = (x0 + x1) / 2 - (area.x + area.w / 2 - innerWidth / 2) * unit, cy = (y0 + y1) / 2 - (area.y + area.h / 2 - innerHeight / 2) * unit;
