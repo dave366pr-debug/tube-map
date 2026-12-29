@@ -70,11 +70,15 @@ button:focus-visible { outline: 2px solid var(--accent); }
 #cclose { position: absolute; top: calc(var(--t) + 10px); right: calc(var(--r) + 12px); min-width: 64px; height: 44px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; }
 #arrow { width: min(56vw, 34vh, 240px); height: min(56vw, 34vh, 240px); margin: 5vh 0; fill: var(--accent); stroke: none; transition: transform .2s linear, opacity .2s; }
 #arrow.off { opacity: 0; }
+#compass.noarrow #arrow { display: none; }
+#compass.noarrow h2 { margin-bottom: 24px; }
+#compass > p, #cfix { flex: none; }
 #cfar { font-size: 48px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 #cway { font-size: 20px; min-height: 1.4em; }
 #cnote { min-height: 2.7em; margin-top: 12px !important; max-width: 340px; font-weight: 600; }
+#cfix { min-width: 220px; min-height: 52px; margin: 6px 0 14px; border: 0; border-radius: 14px; background: var(--accent); color: var(--onaccent); font: inherit; font-size: 18px; font-weight: 700; }
 #chint { max-width: 340px; font-size: 15px; color: var(--muted); }
-@media (max-height: 480px) { #compass { padding-top: calc(var(--t) + 12px); } #arrow { margin: 1vh 0; } #cfar { font-size: 32px; } #cnote { min-height: 1.4em; margin-top: 4px !important; } }
+@media (max-height: 480px) { #compass.noarrow h2 { margin-bottom: 4px; } #compass { padding-top: calc(var(--t) + 12px); } #arrow { margin: 1vh 0; } #cfar { font-size: 32px; } #cnote { min-height: 1.4em; margin-top: 4px !important; } }
 
 #live, #stops { position: absolute; z-index: 10; left: 0; right: 0; bottom: 0; height: min(72%, 640px); display: flex; flex-direction: column;
   background: var(--panel); border-radius: 18px 18px 0 0; box-shadow: 0 -2px 20px rgba(0,0,0,.3); }

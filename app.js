@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -297,10 +297,11 @@ function bearing(aLat, aLon, bLat, bLon) {
 }
 const WINDS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 let watch = null, here = null, facing = null, facingAt = 0, shaky = false, turn = 0, tick, wake = null, denied = false;
+let motion = '', motionAt = 0, tries = 0, unsetAt = 0, course = null;
 const onTurn = e => {
   let h = null;
   if (typeof e.webkitCompassHeading === 'number') {
-    if (e.webkitCompassAccuracy < 0) return;
+    if (e.webkitCompassAccuracy < 0) { unsetAt = Date.now(); return; }   // working, but it doesn't know which way is north yet
     h = e.webkitCompassHeading;
     shaky = e.webkitCompassAccuracy > 30;
   } else if (e.absolute && e.alpha !== null) h = 360 - e.alpha;
@@ -321,7 +322,8 @@ function drawCompass() {
   }
   const d = metres(here.lat, here.lon, target.to[0], target.to[1]);
   const b = bearing(here.lat, here.lon, target.to[0], target.to[1]);
-  const compass = facing !== null && Date.now() - facingAt < 5000;
+  const real = facing !== null && Date.now() - facingAt < 5000, walking = !real && course && Date.now() - course.at < 6000;
+  const compass = real || walking, unset = Date.now() - unsetAt < 3000, starting = !real && Date.now() - motionAt < 3500;
   const arrived = d < 25 && here.acc < 60;
   $('cfar').textContent = arrived ? 'You’re here' : distance(d);
   $('cway').textContent = arrived ? (target.other ? `The ${target.other} should be close by` : target.door ? 'The entrance should be close by' : 'The station should be close by')
@@ -329,21 +331,44 @@ function drawCompass() {
   $('arrow').classList.toggle('off', !compass || arrived);
   if (compass) {
     // turn the short way round, never the long way
-    const want = b - facing;
+    const want = b - (real ? facing : course.way);
     turn += ((want - turn) % 360 + 540) % 360 - 180;
     $('arrow').style.transform = `rotate(${turn}deg)`;
   }
   const note = Date.now() - here.at > 20000 ? 'GPS signal lost. This is from your last known position.'
     : here.acc > 100 ? `GPS is rough here, to within about ${Math.round(here.acc / 10) * 10} m.`
-    : !compass ? 'No compass on this phone, or it’s switched off. Use the direction above.'
-    : shaky ? 'Compass unsure. Move your phone in a figure of eight.' : '';
+    : walking ? 'Arrow is going by the way you’re walking. Hold your phone facing forwards.'
+    : real ? (shaky ? 'Compass unsure. Move your phone in a figure of eight.' : '')
+    : unset ? 'Your compass needs setting. Move your phone in a figure of eight, away from metal or a magnetic case.'
+    : motion === 'asking' ? 'If your phone asks about motion, tap Allow.'
+    : starting ? 'Starting the arrow…'
+    : tries < 2 ? 'The arrow hasn’t started. Tap the button to try again.'
+    : motion === 'refused' ? 'Your phone is blocking the arrow. Close the app fully by swiping it away, open it again, and tap Allow when it asks about motion.'
+    : 'Your phone isn’t sending its compass. Close the app fully by swiping it away, then open it again. Or start walking and the arrow will follow.';
   if ($('cnote').textContent !== note) $('cnote').textContent = note;
+  $('cfix').hidden = arrived || real || unset || starting || motion === 'asking';
+  $('compass').classList.toggle('noarrow', !$('cfix').hidden && !compass);
 }
 async function stayAwake() {
   try { wake = await navigator.wakeLock.request('screen'); if ($('compass').hidden) wake.release(); } catch {}
 }
-async function openCompass() {
-  here = null; facing = null; shaky = false; denied = false;
+function listen(on) {
+  for (const n of ['deviceorientationabsolute', 'deviceorientation']) { removeEventListener(n, onTurn); if (on) addEventListener(n, onTurn); }
+}
+/* iPhones only allow the compass if asked for directly after a tap, so nothing may come before this */
+async function askCompass() {
+  const D = window.DeviceOrientationEvent;
+  tries++; motion = 'asking'; motionAt = Date.now();
+  let got;
+  try { got = D && D.requestPermission ? await D.requestPermission() : 'granted'; } catch { got = 'refused'; }
+  motion = got === 'granted' ? 'on' : 'refused';
+  motionAt = motion === 'on' ? Date.now() : 0;
+  if (!$('compass').hidden) { listen(motion === 'on'); drawCompass(); }
+}
+function openCompass() {
+  here = null; facing = null; shaky = false; denied = false; course = null; tries = 0; unsetAt = 0;
+  $('cfix').hidden = true;
+  askCompass();
   $('cname').textContent = target.s.name;
   $('compass').hidden = false;
   $('cname').focus({ preventScroll: true });
@@ -353,30 +378,26 @@ async function openCompass() {
     lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() };
     if (first && !target.other) { first = false; showCard({ s: target.s, start: target.start, ...bestDoor(target.s) }); }
     here = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
+    if (p.coords.heading >= 0 && p.coords.heading !== null && p.coords.speed > .6 && here.acc < 60) course = { way: p.coords.heading, at: here.at };
     drawCompass();
   }, e => { denied = e.code === 1; drawCompass(); }, { enableHighAccuracy: true, maximumAge: 5000 });
   tick = setInterval(drawCompass, 2000);
   stayAwake();
-  // iPhones only allow the compass if asked for directly after a tap
-  const D = window.DeviceOrientationEvent;
-  try { if (D && D.requestPermission && await D.requestPermission() !== 'granted') return; } catch { return; }
-  if ($('compass').hidden) return;
-  addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', onTurn);
 }
+$('cfix').addEventListener('click', askCompass);
 function closeCompass() {
   $('compass').hidden = true;
   if (watch !== null) navigator.geolocation.clearWatch(watch);
   watch = null;
   clearInterval(tick);
-  removeEventListener('deviceorientationabsolute', onTurn);
-  removeEventListener('deviceorientation', onTurn);
+  listen(false);
   if (wake) wake.release().catch(() => {});
   wake = null;
   if (!target.other) $('point').focus({ preventScroll: true });
 }
 $('point').addEventListener('click', openCompass);
 $('cclose').addEventListener('click', closeCompass);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('compass').hidden) stayAwake(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('compass').hidden) { stayAwake(); if (motion === 'on') { motionAt = Date.now(); listen(true); } } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('compass').hidden) closeCompass(); });
 
 /* ---------- offline ---------- */
