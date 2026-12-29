@@ -107,3 +107,6 @@ details[open] > summary.head::after { transform: rotate(-135deg); }
 @keyframes pulse { 0%,100% { scale: 1; opacity: .95; } 50% { scale: 1.16; opacity: .6; } }
 @keyframes blink { to { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation-name: none; animation-duration: 1.1s; } #toast { transition: none; } }
+
+/* phone on its side: keep the card clear of the highlighted station */
+@media (max-height: 480px) and (min-width: 600px) { #bottom { align-items: flex-start; } #card { max-width: 340px; } }

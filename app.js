@@ -135,11 +135,11 @@ function closeResults() {
 }
 function pick(s) {
   cancelLocate();
-  hideCard();
   $('q').value = s.name;
   $('clear').hidden = false;
   closeResults();
   // let the keyboard slide away and the page settle first
+  showCard({ s, ...bestDoor(s) });
   setTimeout(() => { scrollTo(0, 0); show(s); }, 60);
 }
 $('q').addEventListener('input', render);
@@ -153,7 +153,7 @@ $('q').addEventListener('keydown', e => {
     mark();
   }
 });
-$('clear').addEventListener('click', () => { $('q').value = ''; render(); $('q').focus(); });
+$('clear').addEventListener('click', () => { hideCard(); $('q').value = ''; render(); $('q').focus(); });
 
 /* ---------- nearest station ---------- */
 function metres(aLat, aLon, bLat, bLon) {
@@ -163,6 +163,7 @@ function metres(aLat, aLon, bLat, bLon) {
 }
 /* Closest station, measured to the entrance you would walk to where TfL lists them. */
 function nearest(lat, lon) {
+  lastFix = { lat, lon, at: Date.now() };
   let best = null;
   for (const s of stations) if (s.geo) for (const p of s.geo.entrances || s.geo.points) {
     const d = metres(lat, lon, p[0], p[1]);
@@ -172,7 +173,7 @@ function nearest(lat, lon) {
 }
 const distance = d => d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : `${(d / 1000).toFixed(d < 9950 ? 1 : 0)} km`;
 const NO_FIX = 'No location signal, use search instead';
-let locating = false, cancelLocate = () => {};
+let lastFix = null, locating = false, cancelLocate = () => {};
 /* After 10 seconds it says there is no signal yet, but keeps trying quietly:
    without internet the first GPS fix can take much longer. */
 async function locate() {
@@ -219,12 +220,23 @@ $('near').addEventListener('click', locate);
 
 /* ---------- getting there ---------- */
 let target = null;
+/* The entrance of one station closest to you, if we know where you are. */
+function bestDoor(s) {
+  const all = s.geo.entrances || s.geo.points, door = !!s.geo.entrances;
+  if (!lastFix || Date.now() - lastFix.at > 300000) return { to: all[0], door };
+  let best = null;
+  for (const p of all) {
+    const d = metres(lastFix.lat, lastFix.lon, p[0], p[1]);
+    if (!best || d < best.d) best = { to: p, d, door };
+  }
+  return best;
+}
 function hideCard() { $('card').hidden = true; }
 function showCard(n) {
   target = n;
   $('toast').classList.remove('show');
   $('cardname').textContent = n.s.name;
-  $('cardfar').textContent = distance(n.d) + ' away';
+  $('cardfar').textContent = n.d === undefined ? 'Get directions' : distance(n.d) + ' away';
   const at = n.to.join(','), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   // Apple Maps can walk you there with no signal once London is downloaded in it
   $('walk').href = ios ? `maps://?daddr=${at}&dirflg=w`
@@ -293,7 +305,10 @@ async function openCompass() {
   $('compass').hidden = false;
   $('cname').focus({ preventScroll: true });
   drawCompass();
+  let first = true;
   watch = navigator.geolocation.watchPosition(p => {
+    lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() };
+    if (first) { first = false; showCard({ s: target.s, ...bestDoor(target.s) }); }
     here = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
     drawCompass();
   }, e => { denied = e.code === 1; drawCompass(); }, { enableHighAccuracy: true, maximumAge: 5000 });
