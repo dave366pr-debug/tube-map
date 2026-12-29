@@ -158,7 +158,7 @@
     <ul id="presults" class="suggest" role="listbox" aria-label="Matching places" hidden></ul>
     <p id="pfound" role="status"></p>
     <button id="psave" class="wide main" type="button" disabled>Save</button>
-    <p class="note">Saved only on this phone. When you ask for a route, TfL is sent a rough spot, to within about 100 metres, not your address.</p>
+    <p class="note">Saved only on this phone. When you ask for a route, TfL is sent a rough spot, to within about 100 metres, not your address. If you tap Apple Maps or Google Maps, that app is told where you’re going.</p>
     <div id="plist"></div>
     <p class="note tiny">Address list: contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026. Source: Office for National Statistics licensed under the Open Government Licence v.3.0. Bus data: powered by TfL Open Data.</p>
   </div>
@@ -191,6 +191,7 @@
       <li><b>Gets you home</b><span>One tap. Trains, buses, and a taxi for the last bit if you need one.</span></li>
       <li><b>Finds the best way</b><span>To any station, postcode, street or famous place, like Wembley Stadium.</span></li>
       <li><b>Tells you what to do</b><span>One big step at a time. Go here. Get on this. Get off there.</span></li>
+      <li><b>Goes further than London</b><span>Going to Liverpool or Brighton? It gets you to the right station, then opens Apple Maps or Google Maps for the train.</span></li>
       <li><b>Walks you there</b><span>Apple Maps shows you the way. No signal? Follow the big arrow instead.</span></li>
       <li><b>Finds your bus stop</b><span>Day or night. It shows which stop to stand at and when the bus is coming.</span></li>
       <li><b>Knows what’s closed</b><span>If your line is shut, it finds another way.</span></li>
@@ -206,6 +207,11 @@
         <ol><li><span>Tap <b class="tap" data-icon="routeopen">Route</b> at the bottom.</span></li><li><span>Next to <b>From</b>, tap the little blue arrow. That means “where I am now”.</span></li><li><span>Next to <b>To</b>, type where you’re going. A station, a postcode, a street or a famous place.</span></li><li><span>Tap the right one in the list.</span></li><li><span>The best way is at the top. Tap <b class="tap">Guide me, one step at a time</b>.</span></li></ol>
         <p>Only want trains? Tap <b>Trains</b>. Only want buses? Tap <b>Buses</b>.</p>
         <button class="wide main" type="button" data-do="routeopen">Find a route now</button>
+    </div></details>
+    <details><summary>I’m going far away</summary><div>
+        <p>Like Liverpool, Brighton or Edinburgh.</p>
+        <ol><li><span>Tap <b class="tap" data-icon="routeopen">Route</b> at the bottom.</span></li><li><span>Next to <b>From</b>, tap the little blue arrow.</span></li><li><span>Next to <b>To</b>, type the town, the station or the postcode. Tap the right one.</span></li><li><span>It tells you which London station to go to, like Euston. Tap <b class="tap">Apple Maps</b> or <b class="tap">Google Maps</b> to check the train times first.</span></li><li><span>Come back here. Tap <b class="tap">Guide me, one step at a time</b> and it takes you to that station.</span></li><li><span>When you get there, tap <b class="tap">Apple Maps</b> or <b class="tap">Google Maps</b> again. That one takes you the rest of the way.</span></li></ol>
+        <p>You need signal for the maps app. You still need a train ticket.</p>
     </div></details>
     <details><summary>I want to walk there</summary><div>
         <ol><li><span>Tap a station’s name on the map. Or type it in the box at the top.</span></li><li><span>A box pops up.</span></li><li><span>Got signal? Tap <b class="tap">Walk there</b>. Apple Maps opens and takes you.</span></li><li><span>No signal? Tap <b class="tap">Point me there</b>. Follow the big arrow. The big number is how far you’ve got left.</span></li></ol>
@@ -256,6 +262,7 @@
 <script src="app.js"></script>
 <script src="places.js"></script>
 <script src="route.js"></script>
+<script src="far.js"></script>
 <script src="bus.js"></script>
 <script src="menu.js"></script>
 </body>

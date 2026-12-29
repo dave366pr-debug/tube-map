@@ -44,4 +44,4 @@ for (const d of asks) d.addEventListener('toggle', () => {
   d.scrollIntoView({ block: 'nearest' });
   if (d.getBoundingClientRect().height > d.parentElement.clientHeight) d.scrollIntoView({ block: 'start' });
 });
-if (!appleWalk(0, 0, '').startsWith('maps:')) for (const x of document.querySelectorAll('#manual li')) x.innerHTML = x.innerHTML.replace('Apple Maps', 'Google Maps');
+if (!appleWalk(0, 0, '').startsWith('maps:')) for (const x of document.querySelectorAll('#manual li')) x.innerHTML = x.innerHTML.replace(/(<b class="tap">)?Apple Maps(<\/b>)? or (?=(<b class="tap">)?Google Maps)/g, '').replace(/Apple Maps/g, 'Google Maps');

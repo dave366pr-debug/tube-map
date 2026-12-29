@@ -80,7 +80,7 @@ async function findStreets(text, most = 12) {
       if (far < 5000) streets.push({ rank: far / 1000, name: `${house ? house + ' ' : ''}${p[0]}, ${d.towns[parseInt(p[1], 16)]}`, note: `${d.districts[parseInt(p[2], 16)]}, ${distance(far)} from the middle of ${m ? d.towns[t] : s.name}`, lat, lon });
     });
   }
-  streets.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  streets.sort((a, b) => a.rank - b.rank || metres(a.lat, a.lon, 51.5074, -.1278) - metres(b.lat, b.lon, 51.5074, -.1278));
   return out.slice(0, towns).concat(streets).slice(0, most);
 }
 const loadFamous = () => once('famous', async () => (await getJSON('data/famous.json')).map(([name, also, lat, lon]) => ({ name, note: 'Famous place', lat, lon, key: norm(name), words: norm(name + ' ' + also).split(' '), all: norm(name + ' ' + also) })));
@@ -105,23 +105,32 @@ async function findPlaces(text) {
   let more = [];
   const famous = await findFamous(text).catch(() => []);
   const post = await findPostcode(text);
+  if (post && post.missing) { const there = await findFar(text).catch(() => []); if (there.length) return { hits, more: there, say: '', first: true }; }
   if (post && post.missing) return { hits, more: famous, say: 'I don’t know that postcode. Check it, or try the street and town.' };
-  if (post) more = [post]; else more = famous.concat(await findStreets(text)).slice(0, 12);
+  if (post) more = [post]; else {
+    // a street with exactly that name beats a famous place that's only on it
+    const streets = await findStreets(text), q = norm(text), same = streets.filter(s => norm(s.name.split(',')[0]) === q), rest = streets.filter(s => !same.includes(s));
+    more = famous.filter(f => f.r < 2).concat(same.slice(0, 5), famous.filter(f => f.r > 1), same.slice(5), rest).slice(0, 12);
+  }
   const say = /^[a-z]{1,2}\d[a-z\d]? ?\d?[a-z]?$/i.test(text.trim()) ? 'Type the whole postcode' : '';
+  const far = post ? [] : (await findFar(text).catch(() => [])).filter(f => !more.some(m => m.name === f.name));
+  const sure = far.some(f => f.exact) && !hits.some(s => s.key === norm(text)) && !famous.some(f => f.r === 0);
+  more = sure ? far.concat(more).slice(0, 14) : more.slice(0, 8).concat(far);
   // the station is only the better guess when its name starts with what was typed
-  const first = famous.length > 0 && (!hits.length || !hits[0].key.startsWith(norm(text)));
-  return { hits, more, say, first };
+  const first = sure || (famous.length > 0 && (!hits.length || !hits[0].key.startsWith(norm(text))));
+  return { hits, more, say: say || (hits.length + more.length ? '' : 'Nothing with that name. Try the postcode, or the nearest town.'), first };
 }
 
 /* famous places in the main search box: tapping one finds the way there */
 let famousNo = 0;
 async function famousRows(text) {
   const no = ++famousNo, got = norm(text) ? await findFamous(text).catch(() => []) : [];
-  if (no !== famousNo || !got.length || $('results').hidden) return;
-  const ul = $('results'), good = got.filter(f => f.r < 3 || !hits.length), rows = good.map(f => {
+  const far = norm(text).length > 3 ? (await findFar(text).catch(() => [])).slice(0, 4) : [];
+  if (no !== famousNo || !(got.length + far.length) || $('results').hidden) return;
+  const ul = $('results'), good = got.filter(f => f.r < 3 || !hits.length).concat(far), rows = good.map(f => {
     const li = el('li', '', f.name);
     li.setAttribute('role', 'option'); li.dataset.famous = '1';
-    li.append(el('small', '', 'Famous place. Tap for the way there'));
+    li.append(el('small', '', `${f.note && far.includes(f) ? f.note : 'Famous place'}. Tap for the way there`));
     li.addEventListener('click', () => { typed = false; closeResults(); goTo(f); });
     return li;
   });
@@ -131,7 +140,7 @@ async function famousRows(text) {
 
 const readPlaces = () => { try { return JSON.parse(localStorage.getItem('places')) || []; } catch { return []; } };
 const writePlaces = list => { try { localStorage.setItem('places', JSON.stringify(list)); return true; } catch { return false; } };
-const savedPlace = p => p.station ? stations.find(s => s.name === p.station) : { name: p.name, lat: p.lat, lon: p.lon, saved: true };
+const savedPlace = p => p.station ? stations.find(s => s.name === p.station) : { name: p.name, lat: p.lat, lon: p.lon, saved: true, ...(p.ask && { ask: p.ask }) };
 const isStation = p => !!(p && p.box);
 const spot = p => isStation(p) ? { lat: p.geo.points[0][0], lon: p.geo.points[0][1] } : p;
 const appleWalk = (lat, lon, name) => {
@@ -196,7 +205,7 @@ $('paddr').addEventListener('keydown', e => { if (e.key === 'Enter') { e.prevent
 $('psave').addEventListener('click', () => {
   if (!placePick) return;
   const name = $('pname').value.trim() || 'Home', all = readPlaces().filter(p => p.name.toLowerCase() !== name.toLowerCase());
-  const p = placePick.s ? { name, station: placePick.s.name } : { name, label: placePick.text, lat: +placePick.p.lat.toFixed(5), lon: +placePick.p.lon.toFixed(5) };
+  const p = placePick.s ? { name, station: placePick.s.name } : { name, label: placePick.text, lat: +placePick.p.lat.toFixed(5), lon: +placePick.p.lon.toFixed(5), ...(placePick.p.ask && { ask: placePick.p.ask }) };
   if (name.toLowerCase() === 'home') all.unshift(p); else all.push(p);
   if (!writePlaces(all)) return toast('This phone won’t let the app save. Turn off Private Browsing and try again.', 5000);
   closePlaces();

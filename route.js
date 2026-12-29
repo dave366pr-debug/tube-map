@@ -7,7 +7,7 @@ const LINE_NAMES = { bakerloo: 'Bakerloo line', central: 'Central line', circle:
   suffragette: 'Suffragette line', weaver: 'Weaver line', windrush: 'Windrush line', thameslink: 'Thameslink' };
 const SHUT = ['Closed', 'Suspended', 'Planned Closure', 'Not Running', 'Bus Service'];
 const PART = ['Part Closure', 'Part Closed', 'Part Suspended'];
-const ends = { from: null, to: null };
+const ends = { from: null, to: null, leg: null };   // leg: see splitTrip in far.js
 let ride = null, net = null, netLoading = null, aim = 'from', trip = null, planNo = 0;
 
 const TRAIN_NAMES = { c2c: 'c2c', crosscountry: 'CrossCountry', 'cross-country': 'CrossCountry' };
@@ -233,7 +233,9 @@ async function planLive(from, to, offline) {
 }
 
 async function planRoute() {
-  const { from, to } = ends, no = ++planNo;
+  const { from, to: last } = ends, no = ++planNo;
+  let to = last;
+  ends.leg = null;
   if (!from || !to) { trip = null; $('trip').hidden = true; drawTrace(); return; }
   if (from === to) {
     trip = null; drawTrace(); $('trip').hidden = true;
@@ -241,6 +243,13 @@ async function planRoute() {
   }
   try { await loadNet(); await mapReady.promise; } catch { return toast('The route finder could not load. Close and reopen the app.', 5000); }
   if (no !== planNo) return;
+  if (from !== to) {
+    const leg = await splitTrip();
+    if (no !== planNo) return;
+    ends.leg = leg;
+    if (leg && (leg.whole || leg.there)) return planFar();
+    if (leg) to = leg.stop;
+  }
   const way = rideNow();
   if (way !== 'train' || !isStation(from) || !isStation(to)) return planAny(no, way);
   const a = stations.indexOf(from), b = stations.indexOf(to);
@@ -282,7 +291,9 @@ function drawTrip() {
   $('trip').hidden = false;
   $('tripsource').textContent = trip.source;
   drawRide();
-  const body = $('tripbody'), news = lineNews(), out = [];
+  const body = $('tripbody'), news = lineNews(), out = ends.leg ? [handOver()] : [];
+  $('trip').classList.toggle('whole', !!ends.leg && !!(ends.leg.whole || ends.leg.there));
+  if (ends.leg && trip.options.length) out.push(el('h3', 'part', `First, get to ${ends.leg.name}`));
   for (const n of trip.notes) out.push(el('p', n.strong ? 'warn strong' : 'warn', n.text));
   if (trip.walk) out.push(el('p', 'warn', `Or just walk: about ${howLong(trip.walk)}.`));
   if (!trip.options.length && !trip.quiet) out.push(el('p', 'warn strong', 'No route found between these stations.'));

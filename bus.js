@@ -5,7 +5,7 @@ const RIDES = { all: 'tube,dlr,overground,elizabeth-line,tram,cable-car,national
 const isNight = () => Router.clock(new Date()).night;
 function rideNow() {
   if (ride) return ride;
-  return isNight() || !isStation(ends.from) || !isStation(ends.to) ? 'all' : 'train';
+  return isNight() || !isStation(ends.from) || !isStation(goal()) ? 'all' : 'train';
 }
 function drawRide() {
   const now = trip && trip.way || rideNow();
@@ -127,7 +127,7 @@ async function replacementBuses(from, to, now) {
 }
 /* Shows a replacement bus next to the fastest way, whichever of them wins. */
 async function addReplacement(no) {
-  const { from, to } = ends, mine = trip;
+  const from = ends.from, to = goal(), mine = trip;
   if (!mine || !mine.options.length || !mine.options[0].journey.live) return;
   const source = mine.source, news = lineNews(), a = nearestTo(from), b = nearestTo(to);
   const usual = a.i !== b.i && Router.plan(net, a.i, b.i, new Date(), []).options[0];
@@ -158,10 +158,12 @@ async function addReplacement(no) {
   drawTrip(); fitTrip();
 }
 async function planAny(no, way) {
-  const { from, to } = ends, crow = kmFrom(spot(from), spot(to));
+  const from = ends.from, to = goal(), crow = kmFrom(spot(from), spot(to));
   const put = (result, source) => { trip = { notes: [], options: [], pick: 0, ...result, source, way }; drawTrip(); fitTrip(); };
   if (crow < .15) { trip = null; $('trip').hidden = true; drawTrace(); return toast('You’re already there', 3000); }
-  if (navigator.onLine === false) return put(planNear(from, to, way), 'No signal');
+  // no way there, and it's a long way off, so a maps app will do better
+  const giveUp = () => { if (ends.leg || Math.max(fromCentre(from), fromCentre(to)) < 45) return false; tooFar = { ...ends }; planRoute(); return true; };
+  if (navigator.onLine === false) return Math.max(nearestTo(from).m, nearestTo(to).m) > 25000 && giveUp() ? undefined : put(planNear(from, to, way), 'No signal');
   put({ quiet: true, notes: [{ text: 'Looking at every way there…' }] }, 'Checking TfL…');
   try {
     await fetchLive().catch(() => null);
@@ -196,6 +198,7 @@ async function planAny(no, way) {
       options = cabs.concat(cabs.length && !soon.length ? [] : options.slice(0, 2));
     }
     if (stroll < 45) notes.push({ text: `Or just walk: about ${howLong(stroll)}.` });
+    if (!options.length && way !== 'bus' && giveUp()) return;
     if (!options.length) return put({ quiet: true, stopsButton: true, notes: [{ strong: true, text: way === 'bus' ? 'TfL can’t find a way there by bus. Try “Trains and buses”.' : 'TfL can’t find a way there right now. A taxi may be the only way.' }] }, 'No route found');
     if (crosses(lineNews(), options[0].journey)) notes.unshift({ strong: true, text: stillGoes(options[0].journey) });
     const first = options[0].journey, why = way === 'bus' || isNight() ? [] : detour(from, to, first);
@@ -255,7 +258,7 @@ function realStop(d, get, line) {
   return hit && (get.letter || hit.m < 15) ? { ...get, id: hit.s.id, letter: get.letter || hit.s.letter, lat: hit.s.lat, lon: hit.s.lon } : { ...get, id: null };
 }
 function makeGuide(j) {
-  const cards = [], end = spot(ends.to);
+  const cards = [], end = spot(goal());
   j.steps.forEach((s, i) => {
     const prev = j.steps[i - 1];
     if (s.walk) {
@@ -271,9 +274,10 @@ function makeGuide(j) {
     cards.push({ kind: 'ride', bus, title: `Get on ${bus ? line.replace(/^Bus/, 'bus').replace(/^Rail/, 'the rail').replace(/^Repl/, 'repl') : 'the ' + line}`, colour: lineColour(s.lines[0]), badge: bus ? line.replace(/^(Bus|Replacement bus) |^Rail.*/, '') : '', text: `${heads.trim() ? heads.trim()[0].toUpperCase() + heads.trim().slice(1) + '. ' : ''}Leaves about ${s.leaves}.`,
       off: `Get off at ${bus ? s.off.name : nameOf(s.to)}`, stops: s.stops, mins: s.mins, stop: bus ? s.get.id : null, line: bus && line.startsWith('Bus ') ? line.slice(4) : null, path: s.path, leaves: s.leaves });
   });
-  cards.push({ kind: 'end', title: 'You’re there', text: nameOf(j.steps[j.steps.length - 1].to) });
+  if (ends.leg) cards.push({ kind: 'end', title: `You’re at ${ends.leg.name}`, text: `Now get the train ${trainTo(ends.to)}. Pick a maps app and it will show you which one.`, train: { name: ends.to.name, ...spot(ends.to), ...(ends.to.ask && { ask: ends.to.ask }) } });
+  else cards.push({ kind: 'end', title: 'You’re there', text: nameOf(j.steps[j.steps.length - 1].to) });
   const to = ends.to;
-  return { at: Date.now(), i: 0, cards, to: isStation(to) ? { station: to.name } : { name: to.name, lat: to.lat, lon: to.lon } };
+  return { at: Date.now(), i: 0, cards, to: isStation(to) ? { station: to.name } : { name: to.name, lat: to.lat, lon: to.lon, ...(to.ask && { ask: to.ask }) } };
 }
 const keepGuide = () => { try { if (guide) localStorage.setItem('guide', JSON.stringify(guide)); else localStorage.removeItem('guide'); } catch {} };
 async function startGuide(j) {
@@ -317,6 +321,7 @@ function drawGuide() {
     p.addEventListener('click', () => pointAt(c.name, c.lat, c.lon, c.what));
     go.push(w, p);
   }
+  if (c.train) go.push(...mapsLinks(null, c.train).children, el('p', 'off', 'Then look for your train on the big boards.'));
   if (c.kind === 'taxi') go.push(uberLink({ lat: c.lat, lon: c.lon, to: c.to }));
   $('ggo').replaceChildren(...go);
   const n = guide.cards[guide.i + 1];

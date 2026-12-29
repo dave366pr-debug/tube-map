@@ -278,3 +278,9 @@ details[open] > summary.head::after { transform: rotate(-135deg); }
 .tap svg { width: 18px; height: 18px; margin-right: 5px; vertical-align: -3px; color: var(--accent); }
 #manual .wide { min-height: 54px; font-size: 18px; }
 @media (prefers-reduced-motion: reduce) { #menu nav { animation: none; } }
+
+/* trips that go further than London */
+.handover { margin: 4px 0 14px; padding: 14px 16px 2px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.handover b { font-size: 19px; } .handover p { margin: 4px 0 6px; font-size: 16px; line-height: 1.4; }
+.part { margin: 4px 0 8px; font-size: 18px; }
+.whole #ride { display: none; }
