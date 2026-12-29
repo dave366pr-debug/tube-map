@@ -1,4 +1,5 @@
 'use strict';
+const APP_VERSION = 4;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -62,7 +63,16 @@ async function start() {
     lookAt(x + w / 2, y + h / 2, w, true);
     mapReady.done();
   });
-  viewer.addHandler('canvas-press', closeResults);
+  /* tap a station name or its circle; wait a moment in case it is a double-tap zoom */
+  let listWasOpen = false, tapTimer;
+  viewer.addHandler('canvas-press', () => { listWasOpen = !$('results').hidden; closeResults(); });
+  viewer.addHandler('canvas-double-click', () => clearTimeout(tapTimer));
+  viewer.addHandler('canvas-click', e => {
+    clearTimeout(tapTimer);
+    if (!e.quick || listWasOpen) return;
+    const s = stationAt(e.position);
+    if (s) tapTimer = setTimeout(() => pick(s, true), 320);
+  });
 }
 /* x, y, width are in full-size map pixels */
 function lookAt(x, y, width, now) {
@@ -71,12 +81,27 @@ function lookAt(x, y, width, now) {
   vp.zoomTo(meta.width / (tall ? width : width * innerWidth / innerHeight), null, now);
   vp.panTo(new OpenSeadragon.Point(x / meta.width, y / meta.width), now);
 }
-async function show(s) {
+/* the station under a finger, if one is close enough */
+function stationAt(point) {
+  const p = viewer.viewport.pointFromPixel(point, true).times(meta.width);
+  const reach = 24 * viewer.viewport.getBounds(true).width * meta.width / innerWidth;
+  let best = null, near = reach;
+  for (const s of stations) {
+    const [x, y, w, h] = s.box;
+    let d = Math.hypot(Math.max(x - p.x, 0, p.x - x - w), Math.max(y - p.y, 0, p.y - y - h));
+    for (const m of s.marks) d = Math.min(d, Math.max(0, Math.hypot(m[0] - p.x, m[1] - p.y) - 45));
+    if (d < near) { near = d; best = s; }
+  }
+  return best;
+}
+async function show(s, keepZoom) {
   await mapReady.promise;
   clearTimeout(pulseTimer);
   if (pulse) viewer.removeOverlay(pulse);
   const [x, y, w, h] = s.box;
-  lookAt(x + w / 2, y + h / 2, Math.max(meta.stationView, w * 1.6));
+  const wide = Math.max(meta.stationView, w * 1.6), now = viewer.viewport.getBounds().width * meta.width;
+  if (keepZoom && now < wide * 1.8) viewer.viewport.panTo(new OpenSeadragon.Point((x + w / 2) / meta.width, (y + h / 2) / meta.width));
+  else lookAt(x + w / 2, y + h / 2, wide);
   pulse = document.createElement('div');
   pulse.className = 'pulse';
   pulse.dataset.station = s.name;
@@ -133,16 +158,24 @@ function closeResults() {
   $('q').setAttribute('aria-expanded', 'false');
   $('q').blur();
 }
-function pick(s) {
+function pick(s, keepZoom) {
+  typed = false;
   cancelLocate();
   $('q').value = s.name;
   $('clear').hidden = false;
   closeResults();
   // let the keyboard slide away and the page settle first
   showCard({ s, ...bestDoor(s) });
-  setTimeout(() => { scrollTo(0, 0); show(s); }, 60);
+  setTimeout(() => { scrollTo(0, 0); show(s, keepZoom); }, 60);
 }
-$('q').addEventListener('input', render);
+/* Closing the keyboard with the tick, without tapping the list, should still go to the station */
+let typed = false;
+$('q').addEventListener('blur', () => setTimeout(() => {
+  if (!typed || locating || !$('live').hidden || document.activeElement === $('q')) return;
+  const all = find($('q').value), exact = all.find(s => s.key === norm($('q').value));
+  if (exact || all.length === 1) pick(exact || all[0]);
+}, 300));
+$('q').addEventListener('input', () => { typed = true; render(); });
 $('q').addEventListener('focus', () => { if ($('q').value) { $('q').select(); render(); } });
 $('q').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) pick(hits[active]); }
@@ -441,6 +474,7 @@ function drawLive(data, ok) {
   if (good.length) out.push(el('h3', '', 'Good service'), ...good.map(l => row(l.id, COLOURS[l.id] || '#666', l.name, '', [])));
   if (data.stations && data.stations.length) out.push(el('h3', '', `Station notices (${data.stations.length})`),
     ...data.stations.map((s, i) => row('s' + s.name + i, 'transparent', s.name, '', [s.text])));
+  out.push(el('p', 'note', 'App version ' + APP_VERSION));
   body.replaceChildren(...out);
 }
 function openLive() {
