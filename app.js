@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 const $ = id => document.getElementById(id);
 const mapReady = {};
 mapReady.promise = new Promise(r => { mapReady.done = r; });
@@ -278,6 +278,7 @@ function showCard(n) {
   $('toast').classList.remove('show');
   $('cardname').textContent = n.s.name;
   $('cardstops').textContent = n.start ? 'Bus stops near me' : 'Bus stops here';
+  $('cardstation').hidden = !stations.includes(n.s);
   $('cardroute').textContent = n.start ? 'Route from here' : 'Route to here';
   $('cardfar').textContent = n.d === undefined ? 'Get directions' : distance(n.d) + ' away';
   const at = n.to.join(','), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -452,6 +453,12 @@ async function fetchLive() {
     tfl('Line/Mode/tube,dlr,overground,elizabeth-line,tram,cable-car/Status?detail=true'),
     tfl('StopPoint/Mode/tube,dlr,overground,elizabeth-line,tram/Disruption').catch(() => null)
   ]);
+  const data = digest(lines, points, Date.now());
+  try { localStorage.setItem('live', JSON.stringify(data)); } catch {}
+  return data;
+}
+/* now: the moment that matters, which is later for a trip on another day */
+function digest(lines, points, now) {
   const data = { at: Date.now(), lines: lines.map(l => {
     const st = l.lineStatuses.filter(s => ![10, 18].includes(s.statusSeverity));
     return { id: l.id, name: l.name, what: [...new Set(st.map(s => s.statusSeverityDescription))].join(' · '),
@@ -460,7 +467,7 @@ async function fetchLive() {
       bad: st.map(s => ({ what: s.statusSeverityDescription, why: (s.reason || '').trim(), more: ((s.disruption || {}).additionalInfo || '').trim(), ids: ((s.disruption || {}).affectedStops || []).map(p => p.naptanId || p.id).filter(Boolean) })) };
   }), stations: null, closed: [], exits: [] };
   if (points) {
-    const seen = new Map(), now = Date.now();
+    const seen = new Map();
     for (const p of points) {
       const text = (p.description || '').trim(), on = !(Date.parse(p.fromDate) > now) && !(Date.parse(p.toDate) < now);
       const id = p.stationAtcoCode || p.atcoCode;
@@ -471,7 +478,6 @@ async function fetchLive() {
     }
     data.stations = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
-  try { localStorage.setItem('live', JSON.stringify(data)); } catch {}
   return data;
 }
 async function refreshLive() {

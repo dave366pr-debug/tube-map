@@ -25,6 +25,7 @@ $('menuclose').addEventListener('click', closeMenu);
 $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu(); });
 $('menumanual').addEventListener('click', openManual);
 $('menuplaces').addEventListener('click', () => { closeMenu(); openPlaces(readPlaces().some(p => p.name.toLowerCase() === 'home') ? '' : 'Home'); });
+$('menutoilets').addEventListener('click', () => { closeMenu(); locate(() => openToilets(lastFix.lat, lastFix.lon)); });
 $('mclose').addEventListener('click', closeManual);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('menu').hidden) closeMenu(); else if (!$('manual').hidden) closeManual(); } });
 

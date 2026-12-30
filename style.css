@@ -284,3 +284,23 @@ details[open] > summary.head::after { transform: rotate(-135deg); }
 .handover b { font-size: 19px; } .handover p { margin: 4px 0 6px; font-size: 16px; line-height: 1.4; }
 .part { margin: 4px 0 8px; font-size: 18px; }
 .whole #ride { display: none; }
+
+/* leaving later, step-free, station details */
+.choices { display: flex; gap: 8px; margin: 12px 0 10px; }
+.choices button + button { white-space: nowrap; }
+.choices button { flex: 1 1 auto; min-height: 44px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--accent); font: inherit; font-size: 16px; font-weight: 600; }
+.choices button.on { border-color: transparent; background: var(--accent); color: var(--onaccent); }
+.handover + .choices, div + .choices { margin-top: 0; }
+#when { z-index: 16; }
+#when label { display: block; margin: 18px 0 6px; font-weight: 600; }
+#when input { display: block; width: 100%; min-width: 0; height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: inherit; font: inherit; -webkit-appearance: none; appearance: none; }
+#when .wide { min-height: 56px; font-size: 18px; }
+#whensay { min-height: 1.3em; margin: 8px 0 0; font-weight: 600; }
+#cardstation { width: calc(100% + 4px); min-height: 48px; margin: 0 0 10px -4px; }
+.handover.late { background: color-mix(in srgb, #ffb000 24%, transparent); }
+.optionhead .fare { margin-top: 2px; color: var(--text); font-weight: 600; }
+.fact { padding: 14px 0 12px; border-bottom: 1px solid var(--line); }
+.fact h3 { margin: 0 0 8px; font-size: 18px; } .fact p { margin: 0 0 8px; font-size: 16px; line-height: 1.4; } .fact .note { margin: 0; } .fact .go { margin-bottom: 8px; }
+.platform { margin: 0 0 14px; padding-left: 12px; border-left: 6px solid; }
+.platform b { display: block; margin-bottom: 4px; } .platform .bus { display: flex; gap: 10px; margin: 0 0 4px; } .platform span { flex: 1; min-width: 0; } .platform strong { white-space: nowrap; }
+#gdue .plat { font-size: 26px; font-weight: 700; } #gdue small { display: block; font-size: 19px; font-weight: 400; }

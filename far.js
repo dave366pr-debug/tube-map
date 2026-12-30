@@ -69,6 +69,12 @@ const trainTo = p => p.saved ? (p.name.toLowerCase() === 'home' ? 'home' : 'ther
 const inWords = p => p.here ? 'where you are' : p.name;
 /* The box at the top of the trip for the part TfL can't plan. */
 function handOver() {
+  const all = el('div'), late = lateBox(ends.leg, ends.from, ends.to);
+  if (late) all.append(late);
+  all.append(mapsBox());
+  return all;
+}
+function mapsBox() {
   const { from, to, leg } = ends, box = el('div', 'handover');
   if (leg.whole) {
     box.append(el('b', '', 'This trip goes outside London'), el('p', '', `Pick a maps app. It will show you the trains from ${inWords(from)} to ${inWords(to)}.`), mapsLinks(from.here ? null : from, to));
@@ -77,6 +83,7 @@ function handOver() {
   }
   box.append(el('b', '', leg.there ? `Get the train from ${leg.name}` : `Get to ${leg.name}, then get the train`),
     el('p', '', `Trains ${trainTo(to)} usually go from ${leg.name}. Check the times before you set off:`), mapsLinks({ ...spot(leg.stop) }, to));
+  if (later && !leg.there) box.append(el('p', '', `The maps app starts with trains leaving now, so change the time in it to about ${isoOf(later.at).slice(11, 16)} ${dayText(later.at)}.`));
   return box;
 }
 function planFar() {

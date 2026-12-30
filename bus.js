@@ -2,7 +2,7 @@
 /* ---------- trains and buses to anywhere, and a taxi for the last part when nothing goes there ---------- */
 const RIDES = { all: 'tube,dlr,overground,elizabeth-line,tram,cable-car,national-rail,bus,replacement-bus,walking', bus: 'bus,replacement-bus,walking', train: 'tube,dlr,overground,elizabeth-line,tram,cable-car,national-rail,walking',
   swap: 'tube,dlr,overground,elizabeth-line,tram,national-rail,replacement-bus,walking' };
-const isNight = () => Router.clock(new Date()).night;
+const isNight = () => Router.clock(tripDate()).night;
 function rideNow() {
   if (ride) return ride;
   return isNight() || !isStation(ends.from) || !isStation(goal()) ? 'all' : 'train';
@@ -16,13 +16,13 @@ $('ride').addEventListener('click', e => { const b = e.target.closest('button');
 /* What TfL is told about each end: a station's id, or a spot rounded to about 100 metres. */
 const refOf = p => isStation(p) && !lineNews().closed.has(stations.indexOf(p)) ? stopId(stations.indexOf(p)) : `${spot(p).lat.toFixed(3)},${spot(p).lon.toFixed(3)}`;
 const endOf = p => isStation(p) ? stations.indexOf(p) : p.name;
-async function askTfl(from, to, way, how = 'leasttime', again = true) {
+async function askTfl(from, to, way, how = 'leasttime', again = true, when = tripAsk()) {
   const [end, via] = to.split('~');
-  try { return (await tfl(`Journey/JourneyResults/${from}/to/${end}?mode=${RIDES[way]}&journeyPreference=${how}${via ? '&via=' + via : ''}`)).journeys || []; }
+  try { return (await tfl(`Journey/JourneyResults/${from}/to/${end}?mode=${RIDES[way]}&journeyPreference=${how}${via ? '&via=' + via : ''}${when}`)).journeys || []; }
   catch (e) {
     if (e.message === '404') return [];
     // TfL is sometimes too busy for a moment
-    if (again && /^(429|5\d\d)$/.test(e.message)) { await new Promise(r => setTimeout(r, 1500)); return askTfl(from, to, way, how, false); }
+    if (again && /^(429|5\d\d)$/.test(e.message)) { await new Promise(r => setTimeout(r, 1500)); return askTfl(from, to, way, how, false, when); }
     throw e;
   }
 }
@@ -60,7 +60,9 @@ async function planTaxi(from, to, way, now, best) {
   const dest = spot(to), stops = await dropOffs(from, to, way);
   const tries = await Promise.all(stops.map(async c => {
     try {
-      const js = (await askTfl(refOf(from), c.ref, way)).map(raw => { const end = raw.legs[raw.legs.length - 1].arrivalPoint; const j = fromTfl(raw, now, endOf(from), tidy((end.commonName || '').replace(/\s+/g, ' '))); return { j, end }; }).filter(x => x.j.trains && !closedFor(x.j));
+      // leave time for the taxi when there's a time to be there by
+      const when = later && later.arrive ? tripAsk(10 + drive(c.km).mins) : undefined;
+      const js = (await askTfl(refOf(from), c.ref, way, undefined, undefined, when)).map(raw => { const end = raw.legs[raw.legs.length - 1].arrivalPoint; const j = fromTfl(raw, now, endOf(from), tidy((end.commonName || '').replace(/\s+/g, ' '))); return { j, end }; }).filter(x => x.j.trains && !closedFor(x.j));
       if (!js.length) return null;
       const { j, end } = js.sort((a, b) => a.j.mins - b.j.mins)[0], last = j.steps[j.steps.length - 1];
       // a stroll to the very last stop is pointless when a taxi is coming
@@ -69,7 +71,7 @@ async function planTaxi(from, to, way, now, best) {
       const t = drive(kmFrom({ lat: spotAt.lat, lon: spotAt.lon }, dest));
       const wait = 10, extra = wait + t.mins - (at ? last.mins : 0);
       j.steps.push({ taxi: true, lines: [], from: j.steps[j.steps.length - 1].to, to: endOf(to), km: t.km, mins: t.mins, lat: dest.lat, lon: dest.lon });
-      j.mins = Math.round(j.mins + extra); j.length = Math.round(j.length + extra); j.taxi = t.km; j.key += '|taxi';
+      j.mins = later && later.arrive ? j.mins : Math.round(j.mins + extra); j.length = Math.round(j.length + extra); j.taxi = t.km; j.key += '|taxi';
       j.arrives = new Date(j.begin + j.length * 60000).toISOString().slice(11, 16);
       return j;
     } catch { return null; }
@@ -88,7 +90,7 @@ const nearestTo = p => { if (isStation(p)) return { i: stations.indexOf(p), m: 0
 function detour(from, to, top) {
   const a = nearestTo(from), b = nearestTo(to), news = lineNews();
   if (a.i === b.i || a.m > 2500 || b.m > 2500) return news.closed.has(b.i) && b.m < 1200 ? [`${nameOf(b.i)} station is closed.`] : [];
-  const usual = Router.plan(net, a.i, b.i, new Date(), []).options[0];
+  const usual = Router.plan(net, a.i, b.i, tripDate(), []).options[0];
   if (!usual || (top && crosses(news, top))) return [];
   const said = news.shut.filter(id => usesOnly(usual.journey, id)).map(id => `${lineName(id)} closed.`).concat(whyNot(news, usual.journey));
   return [...new Set(said)];
@@ -110,7 +112,7 @@ const usesReplacement = j => j.steps.some(s => s.lines && s.lines[0].startsWith(
 async function replacementBuses(from, to, now) {
   const news = lineNews(), a = nearestTo(from), b = nearestTo(to);
   if (a.i === b.i) return null;
-  const usual = Router.plan(net, a.i, b.i, new Date(), []).options[0], shut = usual ? usual.journey.steps.flatMap(s => blocked(news, s)) : [];
+  const usual = Router.plan(net, a.i, b.i, tripDate(), []).options[0], shut = usual ? usual.journey.steps.flatMap(s => blocked(news, s)) : [];
   // a line that's closed completely can have replacement buses too
   if (usual) for (const id of news.shut) if (usesOnly(usual.journey, id)) shut.push(...(news.bad[id] || []));
   const services = shut.flatMap(replacementServices);
@@ -130,10 +132,10 @@ async function addReplacement(no) {
   const from = ends.from, to = goal(), mine = trip;
   if (!mine || !mine.options.length || !mine.options[0].journey.live) return;
   const source = mine.source, news = lineNews(), a = nearestTo(from), b = nearestTo(to);
-  const usual = a.i !== b.i && Router.plan(net, a.i, b.i, new Date(), []).options[0];
+  const usual = a.i !== b.i && Router.plan(net, a.i, b.i, tripDate(), []).options[0];
   if (!usual || !(crosses(news, usual.journey) || news.shut.some(id => usesOnly(usual.journey, id)))) return;
   mine.source = 'Checking replacement buses…'; drawTrip();
-  const found = await replacementBuses(from, to, londonNow()).catch(e => { console.warn(e); return null; });
+  const found = await replacementBuses(from, to, tripNow()).catch(e => { console.warn(e); return null; });
   if (no !== planNo || trip !== mine) return;
   mine.source = source;
   const open = mine.options[mine.pick], before = mine.pick, top = mine.options[0], best = found && found[0];
@@ -166,11 +168,11 @@ async function planAny(no, way) {
   if (navigator.onLine === false) return Math.max(nearestTo(from).m, nearestTo(to).m) > 25000 && giveUp() ? undefined : put(planNear(from, to, way), 'No signal');
   put({ quiet: true, notes: [{ text: 'Looking at every way there…' }] }, 'Checking TfL…');
   try {
-    await fetchLive().catch(() => null);
+    await fetchNews().catch(() => null);
     const a = refOf(from), b = refOf(to);
     const [quick, easy] = await Promise.all([askTfl(a, b, way), askTfl(a, b, way, 'leastinterchange').catch(() => [])]);
     if (no !== planNo) return;
-    const now = londonNow(), best = new Map(), notes = [];
+    const now = tripNow(), best = new Map(), notes = [];
     const add = list => {
       for (const raw of list) {
         const j = fromTfl(raw, now, endOf(from), endOf(to));
@@ -197,14 +199,15 @@ async function planAny(no, way) {
       if (cabs.length && top) options.forEach(o => { o.badges = [top.begin - now > 40 * 60000 && o === options[0] ? 'Wait, and go all the way' : 'All the way, ' + o.badges.join(' and ').toLowerCase()]; });
       options = cabs.concat(cabs.length && !soon.length ? [] : options.slice(0, 2));
     }
+    if (stepFree) { options = await checkLifts(options, notes); if (no !== planNo) return; }
     if (stroll < 45) notes.push({ text: `Or just walk: about ${howLong(stroll)}.` });
     if (!options.length && way !== 'bus' && giveUp()) return;
-    if (!options.length) return put({ quiet: true, stopsButton: true, notes: [{ strong: true, text: way === 'bus' ? 'TfL can’t find a way there by bus. Try “Trains and buses”.' : 'TfL can’t find a way there right now. A taxi may be the only way.' }] }, 'No route found');
+    if (!options.length) return put({ quiet: true, stopsButton: true, notes: [{ strong: true, text: way === 'bus' ? 'TfL can’t find a way there by bus. Try “Trains and buses”.' : `TfL can’t find a way there ${farAhead() ? 'then' : 'right now'}. A taxi may be the only way.` }] }, 'No route found');
     if (crosses(lineNews(), options[0].journey)) notes.unshift({ strong: true, text: stillGoes(options[0].journey) });
     const first = options[0].journey, why = way === 'bus' || isNight() ? [] : detour(from, to, first);
     if (why.length) notes.unshift({ strong: true, text: `${why.join(' ')} Go this way instead.` });
-    if (first.begin - now > 40 * 60000) notes.push({ strong: true, text: `Nothing leaves until ${first.leaves}${Math.floor(first.begin / 864e5) > Math.floor(now / 864e5) ? ' tomorrow' : ''}.` });
-    put({ options, notes, stopsButton: isNight() }, `Live from TfL, ${clockText(Date.now())}`);
+    if (first.begin - now > 40 * 60000) notes.push({ strong: true, text: `Nothing leaves until ${first.leaves}${Math.floor(first.begin / 864e5) > Math.floor(now / 864e5) ? ' ' + dayText(first.begin) : ''}.` });
+    put({ options, notes, stopsButton: isNight() && !farAhead() }, sourceText());
     if (way !== 'bus') return addReplacement(no);
   } catch (e) {
     if (!/^\d+$/.test(e.message)) console.warn(e);
@@ -225,6 +228,7 @@ function planNear(from, to, way) {
     return { badges: o.badges, journey: j };
   });
   const notes = got.notes.filter(n => n.strong);
+  if (stepFree) notes.unshift({ strong: true, text: 'Step-free routes need a signal. This one may have stairs or escalators.' });
   if (night) notes.unshift({ strong: true, text: 'Trains are mostly closed now and bus routes need a signal. Find your nearest night bus below, or wait for the first train at about 05:30.' });
   notes.push({ text: 'This is by train only, with typical times. Buses need a signal.' });
   return { options, notes, stopsButton: true };
@@ -236,7 +240,7 @@ function goHome() {
   if (!home) return openPlaces('Home', goTo);
   goTo(savedPlace(home));
 }
-function goTo(place) { lastFix = null; openRoute(null, place); fromHere(); }
+function goTo(place) { lastFix = null; later = null; openRoute(null, place); fromHere(); }
 $('homeopen').addEventListener('click', goHome);
 
 /* ---------- taxi ---------- */
@@ -257,6 +261,7 @@ function realStop(d, get, line) {
   // two stops facing each other are too alike to guess between
   return hit && (get.letter || hit.m < 15) ? { ...get, id: hit.s.id, letter: get.letter || hit.s.letter, lat: hit.s.lat, lon: hit.s.lon } : { ...get, id: null };
 }
+const trainFor = (s, bus) => !bus && typeof s.from === 'number' && typeof s.to === 'number' && LINE_NAMES[s.lines[0]] && !/thameslink|tram|cable/.test(s.lines[0]) ? { line: s.lines[0], from: s.from, to: s.to } : null;
 function makeGuide(j) {
   const cards = [], end = spot(goal());
   j.steps.forEach((s, i) => {
@@ -269,15 +274,16 @@ function makeGuide(j) {
     const bus = /bus/.test(s.lines[0]), line = lineName(s.lines[0]), heads = s.heads.length ? ' towards ' + s.heads.map(nameOf).join(' or ') : '';
     const at = bus && s.get.letter ? `Stop ${s.get.letter}` : bus ? 'the bus stop' : nameOf(s.from);
     const inside = !bus && prev && !prev.walk && !/bus/.test((prev.lines || [''])[0]);
-    cards.push({ kind: 'go', bus, letter: bus ? s.get.letter : '', title: inside ? `Change to the ${line}` : `Go to ${at}`, text: bus ? `${s.get.name}, for ${line.replace(/^Bus/, 'bus').replace(/^R/, 'r')}` : inside ? `At ${nameOf(s.from)}` : `For the ${line}`, lat: s.get.lat, lon: s.get.lon, name: bus ? stopTitle(s.get) : nameOf(s.from), what: bus ? 'bus stop' : 'station', inside,
+    cards.push({ kind: 'go', bus, letter: bus ? s.get.letter : '', title: inside ? `Change to the ${line}` : `Go to ${at}`, text: bus ? `${s.get.name}, for ${line.replace(/^Bus/, 'bus').replace(/^R/, 'r')}` : inside ? `At ${nameOf(s.from)}` : `For the ${line}`, lat: s.get.lat, lon: s.get.lon, name: bus ? stopTitle(s.get) : nameOf(s.from), what: bus ? 'bus stop' : 'station', inside, tube: trainFor(s, bus),
       stop: bus ? s.get.id : null, line: bus && line.startsWith('Bus ') ? line.slice(4) : null, leaves: s.leaves });
     cards.push({ kind: 'ride', bus, title: `Get on ${bus ? line.replace(/^Bus/, 'bus').replace(/^Rail/, 'the rail').replace(/^Repl/, 'repl') : 'the ' + line}`, colour: lineColour(s.lines[0]), badge: bus ? line.replace(/^(Bus|Replacement bus) |^Rail.*/, '') : '', text: `${heads.trim() ? heads.trim()[0].toUpperCase() + heads.trim().slice(1) + '. ' : ''}Leaves about ${s.leaves}.`,
-      off: `Get off at ${bus ? s.off.name : nameOf(s.to)}`, stops: s.stops, mins: s.mins, stop: bus ? s.get.id : null, line: bus && line.startsWith('Bus ') ? line.slice(4) : null, path: s.path, leaves: s.leaves });
+      off: `Get off at ${bus ? s.off.name : nameOf(s.to)}`, stops: s.stops, mins: s.mins, stop: bus ? s.get.id : null, line: bus && line.startsWith('Bus ') ? line.slice(4) : null, path: s.path, leaves: s.leaves, tube: trainFor(s, bus) });
   });
   if (ends.leg) cards.push({ kind: 'end', title: `You’re at ${ends.leg.name}`, text: `Now get the train ${trainTo(ends.to)}. Pick a maps app and it will show you which one.`, train: { name: ends.to.name, ...spot(ends.to), ...(ends.to.ask && { ask: ends.to.ask }) } });
   else cards.push({ kind: 'end', title: 'You’re there', text: nameOf(j.steps[j.steps.length - 1].to) });
   const to = ends.to;
-  return { at: Date.now(), i: 0, cards, to: isStation(to) ? { station: to.name } : { name: to.name, lat: to.lat, lon: to.lon, ...(to.ask && { ask: to.ask }) } };
+  // a trip for tomorrow is kept until it's over
+  return { at: Math.max(Date.now(), realTime(j.begin).getTime()), begin: realTime(j.begin).getTime(), i: 0, cards, to: isStation(to) ? { station: to.name } : { name: to.name, lat: to.lat, lon: to.lon, ...(to.ask && { ask: to.ask }) } };
 }
 const keepGuide = () => { try { if (guide) localStorage.setItem('guide', JSON.stringify(guide)); else localStorage.removeItem('guide'); } catch {} };
 async function startGuide(j) {
@@ -337,7 +343,23 @@ function drawGuide() {
 async function drawDue() {
   clearTimeout(gTimer);
   const g = guide, c = g && g.cards[g.i], i = g && g.i;
-  if (!c || !c.stop || !c.line) return c && c.kind === 'go' && c.leaves ? $('gdue').replaceChildren(el('p', '', `Leaves about ${c.leaves}`)) : null;
+  if (!c) return;
+  const usual = c.kind === 'go' && c.leaves ? [el('p', '', `Leaves about ${c.leaves}`)] : [];
+  // live times are no use for a trip that's hours away
+  if (g.begin - Date.now() > 45 * 60000) return $('gdue').replaceChildren(el('p', '', `This trip leaves at ${isoOf(londonClock(new Date(g.begin))).slice(11, 16)} ${dayText(londonClock(new Date(g.begin)))}`));
+  if (c.tube) {
+    let show = usual;
+    try {
+      await loadNet();
+      const got = await nextTrains(c.tube.line, c.tube.from, c.tube.to);
+      if (got.length) show = got.flatMap(({ platform, list }) => { const p = el('p', 'plat', platform || 'Next train'); p.append(el('small', '', list.map(t => dueText(t.mins)).join(', then ') + (list[0].to ? `. First one goes to ${list[0].to}` : ''))); return [p]; });
+    } catch { show = usual.concat(el('p', '', 'Live train times need a signal')); }
+    if (guide !== g || g.i !== i) return;
+    $('gdue').replaceChildren(...show);
+    gTimer = setTimeout(drawDue, 30000);
+    return;
+  }
+  if (!c.stop || !c.line) return usual.length ? $('gdue').replaceChildren(...usual) : null;
   let text;
   try {
     const list = (await busesDue(c.stop)).filter(b => b.line.toLowerCase() === c.line.toLowerCase()).slice(0, 3);

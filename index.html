@@ -68,6 +68,7 @@
     <div id="cardtop"><p role="status"><b id="cardname"></b><span id="cardfar"></span></p>
       <button id="cardclose" type="button" aria-label="Close">&times;</button></div>
     <div id="cardmain"><button id="cardroute" type="button">Route to here</button><button id="cardstops" type="button">Bus stops here</button></div>
+    <button id="cardstation" class="wide" type="button">Live trains, toilets and more</button>
     <div id="cardgo"><a id="walk">Walk there</a><button id="point" type="button">Point me there</button></div>
   </section>
   <div id="buttons">
@@ -144,8 +145,20 @@
 </section>
 
 <section id="stops" class="sheet" aria-labelledby="stopstitle" hidden>
-  <header><h2 id="stopstitle" tabindex="-1"></h2><button id="stopsclose" type="button" aria-label="Close bus stops">&times;</button></header>
+  <header><h2 id="stopstitle" tabindex="-1"></h2><button id="stopsclose" type="button" aria-label="Close">&times;</button></header>
   <div id="stopsbody" class="scroll"></div>
+</section>
+
+<section id="when" class="full" role="dialog" aria-modal="true" aria-labelledby="wtitle" hidden>
+  <header><h2 id="wtitle" tabindex="-1">When are you going?</h2><button id="wclose" type="button">Close</button></header>
+  <div class="scroll">
+    <button id="whennow" class="wide main" type="button">Now</button>
+    <label for="whentime">Or pick a day and time</label>
+    <input id="whentime" type="datetime-local">
+    <p id="whensay" role="status"></p>
+    <button id="whenleave" class="wide main" type="button">Leave at this time</button>
+    <button id="whenarrive" class="wide main" type="button">Get there by this time</button>
+  </div>
 </section>
 
 <section id="places" class="full" role="dialog" aria-modal="true" aria-labelledby="ptitle" hidden>
@@ -178,6 +191,7 @@
     <header><h2 tabindex="-1">Menu</h2><button id="menuclose" type="button" aria-label="Close menu">&times;</button></header>
     <button id="menumanual" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.5v14c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-14C17 4.5 14 5 12 6.5zM12 6.5v14"/></svg><span>User manual<small>What it does and how to use it</small></span></button>
     <button id="menuplaces" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5M6 9.8V20h12V9.8M10 20v-5.5h4V20"/></svg><span>Saved places<small>Set or change your home</small></span></button>
+    <button id="menutoilets" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="4.5" r="2"/><circle cx="17" cy="4.5" r="2"/><path d="M7 9v11M4.5 9h5v5h-5zM17 9l-3 6.5h6zM17 15.5V20M12 3v18"/></svg><span>Toilets near me<small>In stations. Works with no signal</small></span></button>
     <p id="menuver"></p>
   </nav>
 </div>
@@ -192,6 +206,11 @@
       <li><b>Finds the best way</b><span>To any station, postcode, street or famous place, like Wembley Stadium.</span></li>
       <li><b>Tells you what to do</b><span>One big step at a time. Go here. Get on this. Get off there.</span></li>
       <li><b>Goes further than London</b><span>Going to Liverpool or Brighton? It gets you to the right station, then opens Apple Maps or Google Maps for the train.</span></li>
+      <li><b>Tells you which platform</b><span>And how many minutes until your train. Needs signal.</span></li>
+      <li><b>Tells you the price</b><span>Before you go. It says if going later is cheaper.</span></li>
+      <li><b>Plans for later</b><span>Pick when to leave, or when you need to be there.</span></li>
+      <li><b>Avoids stairs</b><span>Good for wheelchairs, prams and big bags. It checks for broken lifts too.</span></li>
+      <li><b>Finds a toilet</b><span>The nearest ones in stations. Works with no signal.</span></li>
       <li><b>Walks you there</b><span>Apple Maps shows you the way. No signal? Follow the big arrow instead.</span></li>
       <li><b>Finds your bus stop</b><span>Day or night. It shows which stop to stand at and when the bus is coming.</span></li>
       <li><b>Knows what’s closed</b><span>If your line is shut, it finds another way.</span></li>
@@ -212,6 +231,22 @@
         <p>Like Liverpool, Brighton or Edinburgh.</p>
         <ol><li><span>Tap <b class="tap" data-icon="routeopen">Route</b> at the bottom.</span></li><li><span>Next to <b>From</b>, tap the little blue arrow.</span></li><li><span>Next to <b>To</b>, type the town, the station or the postcode. Tap the right one.</span></li><li><span>It tells you which London station to go to, like Euston. Tap <b class="tap">Apple Maps</b> or <b class="tap">Google Maps</b> to check the train times first.</span></li><li><span>Come back here. Tap <b class="tap">Guide me, one step at a time</b> and it takes you to that station.</span></li><li><span>When you get there, tap <b class="tap">Apple Maps</b> or <b class="tap">Google Maps</b> again. That one takes you the rest of the way.</span></li></ol>
         <p>You need signal for the maps app. You still need a train ticket.</p>
+    </div></details>
+    <details><summary>I’m going later, not now</summary><div>
+        <ol><li><span>Find your route first.</span></li><li><span>Tap <b class="tap">Leaving now</b>.</span></li><li><span>Pick the day and time.</span></li><li><span>Tap <b class="tap">Leave at this time</b> or <b class="tap">Get there by this time</b>.</span></li></ol>
+        <p>It checks for closures on that day too.</p>
+    </div></details>
+    <details><summary>I can’t use stairs</summary><div>
+        <ol><li><span>Find your route first.</span></li><li><span>Tap <b class="tap">Step-free</b>. It turns blue.</span></li><li><span>It finds a way with no stairs or escalators, and warns you if a lift is broken.</span></li></ol>
+        <p>There may still be a gap or a small step onto the train. Ask staff for a ramp if you need one. Tap <b>Step-free</b> again to turn it off.</p>
+    </div></details>
+    <details><summary>When’s the next train?</summary><div>
+        <ol><li><span>Tap a station’s name on the map. Or type it in the box at the top.</span></li><li><span>Tap <b class="tap">Live trains, toilets and more</b>.</span></li><li><span>It shows each platform, where the trains go, and how many minutes.</span></li></ol>
+        <p>It also shows broken lifts, hire bikes, and how busy a Tube station is.</p>
+    </div></details>
+    <details><summary>I need the toilet</summary><div>
+        <ol><li><span>Tap the three lines at the top.</span></li><li><span>Tap <b class="tap">Toilets near me</b>.</span></li><li><span>Tap <b class="tap">Walk there</b> or <b class="tap">Point me there</b>.</span></li></ol>
+        <p>These are toilets in stations. Some are past the ticket gates, so you’d have to tap in. It tells you which.</p>
     </div></details>
     <details><summary>I want to walk there</summary><div>
         <ol><li><span>Tap a station’s name on the map. Or type it in the box at the top.</span></li><li><span>A box pops up.</span></li><li><span>Got signal? Tap <b class="tap">Walk there</b>. Apple Maps opens and takes you.</span></li><li><span>No signal? Tap <b class="tap">Point me there</b>. Follow the big arrow. The big number is how far you’ve got left.</span></li></ol>
@@ -235,9 +270,9 @@
     </div></details>
     <details><summary>I’ve got no signal</summary><div>
         <h4>These still work</h4>
-        <ul><li>The whole map and the search box.</li><li>Finding the bus stops near you.</li><li>Finding a train route. It uses the usual times, not live ones.</li><li>The big arrow, if you’re outside. It uses GPS, not signal.</li></ul>
+        <ul><li>The whole map and the search box.</li><li>Finding the bus stops near you.</li><li>Finding a train route. It uses the usual times, not live ones.</li><li>The big arrow, if you’re outside. It uses GPS, not signal.</li><li>Finding a toilet in a station.</li></ul>
         <h4>These need signal</h4>
-        <ul><li>Bus routes, and when the next bus is coming.</li><li>Live train news.</li><li>Starting the big steps. Once they’re on your screen, they stay there.</li><li>Uber.</li></ul>
+        <ul><li>Bus routes, and when the next bus is coming.</li><li>Live train news, platforms and prices.</li><li>Step-free routes.</li><li>Starting the big steps. Once they’re on your screen, they stay there.</li><li>Uber.</li></ul>
         <p>Deep underground, your phone can’t tell where you are. The map still works, so just type in your station.</p>
     </div></details>
     <details><summary>Something isn’t working</summary><div>
@@ -263,6 +298,7 @@
 <script src="places.js"></script>
 <script src="route.js"></script>
 <script src="far.js"></script>
+<script src="extras.js"></script>
 <script src="bus.js"></script>
 <script src="menu.js"></script>
 </body>
