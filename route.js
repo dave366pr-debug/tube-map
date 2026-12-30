@@ -89,6 +89,17 @@ const viaText = j => {
   const at = j.steps.filter(s => !s.walk).slice(0, -1).map(s => nameOf(s.to));
   return (at.length ? 'via ' + at.join(' and ') + ', ' : `direct on the ${lineList(j.steps.find(s => !s.walk).lines)}, `) + count(j.stops, 'stop');
 };
+const walkMins = j => Math.round(j.steps.reduce((t, s) => t + (s.walk ? s.mins : 0), 0));
+/* Offer a way with a lot less walking than the best one, if it doesn't take much longer. */
+function lessWalking(options, list) {
+  if (!options.length) return options;
+  const top = options[0].journey, much = walkMins(top);
+  const best = list.filter(j => much - walkMins(j) >= 8 && j.mins <= top.mins + 30).sort((a, b) => walkMins(a) - walkMins(b) || a.mins - b.mins)[0];
+  if (!best) return options;
+  const same = options.find(o => o.journey.key === best.key);
+  if (same) same.badges.push('Least walking'); else options.splice(1, 0, { journey: best, badges: ['Least walking'] });
+  return options;
+}
 const usesOnly = (j, id) => j.steps.some(s => !s.walk && s.lines.length === 1 && s.lines[0] === id);
 
 /* ---------- working it out ---------- */
@@ -196,7 +207,8 @@ async function planLive(from, to, offline) {
   const answers = await Promise.all([
     must ? null : ask(first, last, '', 'leasttime'),
     must ? null : ask(first, last, '', 'leastinterchange').catch(() => null),
-    rail || must ? ask(first, last, ',national-rail', 'leasttime').catch(e => { if (must) throw e; return null; }) : null
+    rail || must ? ask(first, last, ',national-rail', 'leasttime').catch(e => { if (must) throw e; return null; }) : null,
+    must ? null : ask(first, last, '', 'leastwalking').catch(() => null)
   ]);
   const now = tripNow(), news = lineNews();
   const sort = (list, any) => {
@@ -216,7 +228,7 @@ async function planLive(from, to, offline) {
     wide = open.length > 0;
   }
   if (!open.length) return null;
-  const options = Router.choose(open), notes = [], top = options[0].journey;
+  const options = lessWalking(Router.choose(open), open), notes = [], top = options[0].journey;
   if (wide) notes.push({ strong: true, text: 'The usual trains can’t get you there ' + (farAhead() ? 'then' : 'right now') + ', probably because of a closure. TfL suggests this instead.' });
   const usual = offline.usual.options[0];
   if (usual && !wide) {
@@ -306,11 +318,11 @@ function drawTrip() {
     const head = el('button', 'optionhead');
     head.type = 'button';
     head.setAttribute('aria-expanded', String(on));
-    head.append(el('small', '', o.badges.length === 3 ? 'Best route: fastest, fewest changes and fewest stops' : o.badges.join(' and ').replace('and F', 'and f')));
+    head.append(el('small', '', o.badges.length === 3 && o.badges[0] === 'Fastest' ? 'Best route: fastest, fewest changes and fewest stops' : o.badges.join(' and ').replace(/and ([FL])/g, (_, c) => 'and ' + c.toLowerCase())));
     // when there's a time to be there by, the best one is the one that lets you leave last
     if (later && later.arrive) head.firstChild.textContent = head.firstChild.textContent.replace(/^Fastest/, 'Leave latest').replace('fastest', 'leave latest');
     head.append(el('b', '', j.live ? `${howLong(j.length)}` : `About ${howLong(j.mins)}`));
-    head.append(el('span', '', `${changesText(j.changes)}, ${count(j.stops, 'stop')}` + (j.live ? `. Leave ${j.leaves}, arrive ${j.arrives}` : '')));
+    head.append(el('span', '', `${changesText(j.changes)}, ${count(j.stops, 'stop')}${walkMins(j) > 1 ? `, ${howLong(walkMins(j))} walking` : ''}` + (j.live ? `. Leave ${j.leaves}, arrive ${j.arrives}` : '')));
     if (j.fare) head.append(el('span', 'fare', fareText(j)));
     const strip = el('div', 'strip');
     j.steps.forEach(s => { const c = el('i', s.walk ? 'foot' : s.taxi ? 'cab' : offMap(s) ? 'rail' : ''); if (!s.walk && !s.taxi && !offMap(s)) c.style.background = lineColour(s.lines[0]); c.style.flexGrow = Math.max(3, s.mins); strip.append(c); });

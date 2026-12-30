@@ -141,7 +141,7 @@ async function addReplacement(no) {
   const open = mine.options[mine.pick], before = mine.pick, top = mine.options[0], best = found && found[0];
   if (best && best.mins <= top.journey.mins + 60) {
     const same = mine.options.find(o => o.journey.key === best.key), by = 'uses a replacement bus';
-    if (same) same.badges = [(same.badges.length === 3 ? 'Best route' : same.badges.join(' and ').replace('and F', 'and f')) + ', ' + by];
+    if (same) same.badges = [(same.badges.length === 3 && same.badges[0] === 'Fastest' ? 'Best route' : same.badges.join(' and ').replace('and F', 'and f')) + ', ' + by];
     else if (best.mins < top.journey.mins) {
       mine.options.unshift({ journey: best, badges: ['Fastest, ' + by] });
       if (usesReplacement(top.journey)) top.badges = ['Another replacement bus'];
@@ -170,7 +170,7 @@ async function planAny(no, way) {
   try {
     await fetchNews().catch(() => null);
     const a = refOf(from), b = refOf(to);
-    const [quick, easy] = await Promise.all([askTfl(a, b, way), askTfl(a, b, way, 'leastinterchange').catch(() => [])]);
+    const [quick, easy, lazy] = await Promise.all([askTfl(a, b, way), askTfl(a, b, way, 'leastinterchange').catch(() => []), askTfl(a, b, way, 'leastwalking').catch(() => [])]);
     if (no !== planNo) return;
     const now = tripNow(), best = new Map(), notes = [];
     const add = list => {
@@ -181,7 +181,7 @@ async function planAny(no, way) {
         if (!old || j.mins < old.mins) best.set(j.key, j);
       }
     };
-    add([...quick, ...easy]);
+    add([...quick, ...easy, ...lazy]);
     // everything goes through something that's closed, so go round it by bus
     if (way === 'all' && [...best.values()].every(j => !j.trains || crosses(lineNews(), j))) {
       add(await askTfl(a, b, 'bus').catch(() => []));
@@ -189,7 +189,8 @@ async function planAny(no, way) {
     }
     const rides = avoidShut(lineNews(), [...best.values()].filter(j => j.trains)), stroll = crow * 1.3 / 4.8 * 60;
     const soon = rides.filter(j => j.mins < 720);   // TfL will happily suggest a bus that runs tomorrow
-    let options = Router.choose(soon.length ? soon : rides);
+    const pool = soon.length ? soon : rides;
+    let options = lessWalking(Router.choose(pool), pool);
     const top = options[0] && options[0].journey, lastLeg = top && top.steps[top.steps.length - 1];
     if (!top || top.begin - now > 40 * 60000 || (top.mins > 75 && isNight()) || (lastLeg.walk && lastLeg.mins > 25)) {
       if (options.length) put({ options, notes: [{ text: 'Checking whether a taxi for the last part is quicker…' }] }, 'Checking TfL…');
