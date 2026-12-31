@@ -83,7 +83,6 @@ self.addEventListener('message', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  if (u.href.startsWith(url('cube/'))) return; // Untwist, the cube app, lives in this folder and looks after itself
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const key = e.request.mode === 'navigate' ? url('./') : e.request;
