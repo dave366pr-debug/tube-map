@@ -9,7 +9,7 @@ const LEVELS = [{ id: 'easy', name: 'A little', n: 4 }, { id: 'mid', name: 'Quit
 /* ---------- memory (on this phone only) ---------- */
 const KEY = 'untwist-v1';
 const blank = () => ({ cube: Cube.solved().map((c, i) => i % 9 === 4 ? c : -1), rgb: Array(54).fill(null), fixed: Array(54).fill(-1), done: [] });
-let mem = { scan: blank(), play: null, best: {} };
+let mem = { scan: blank(), play: null, best: {}, game: null };
 try { mem = { ...mem, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch {} };
 
@@ -26,7 +26,7 @@ function go(name) {
   scrollTo(0, 0);
 }
 async function awake() { // keep the screen on while following moves or racing
-  const want = (screen === 'play' || screen === 'timer') && !document.hidden;
+  const want = (screen === 'play' || screen === 'timer' || screen === 'game') && !document.hidden;
   try {
     if (want && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
     else if (!want && wake) { await wake.release(); }
@@ -40,6 +40,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 let idle = 0;
 async function home() {
   const p = mem.play;
+  $('toy').textContent = mem.game ? 'Carry on playing' : 'Play without a cube';
   $('carry').hidden = !p;
   $('carry').textContent = p && p.kind === 'scramble' ? 'Carry on scrambling' : 'Carry on solving';
   $('solve').classList.toggle('go', !p);
@@ -56,6 +57,7 @@ async function home() {
   }
 }
 $('solve').addEventListener('click', () => { mem.scan = blank(); save(); openSide(0, 'camera'); });
+$('fillin').addEventListener('click', () => { mem.scan = blank(); save(); openSide(0, 'hand'); });
 $('race').addEventListener('click', () => openRace());
 $('carry').addEventListener('click', () => openPlay(mem.play));
 
@@ -94,16 +96,20 @@ const HOW = ['', 'Turn the whole cube to the next side. ', 'Turn the whole cube 
 
 function openSide(i, how, only = false) {
   step = i; if (how === 'hand') byHand = true; else if (how === 'camera') byHand = false;
-  const f = faceNow(), n = Cube.COLOURS[f], top = Cube.HOLD_TOP[f], pic = Array(54).fill(-1);
+  const f = faceNow(), n = Cube.COLOURS[f], top = Cube.HOLD_TOP[f];
   go('side');
   $('sidename').textContent = cap(n) + ' side';
   $('sidecount').textContent = (i + 1) + ' of 6';
-  pic[22] = f; pic[4] = top;
-  pic[13] = Cube.FACE.findIndex(x => x.n.join() === Cube.cross(Cube.FACE[top].n, Cube.FACE[f].n).join());
-  holdView.show(pic);
+  paintHold();
   $('holdcube').setAttribute('aria-label', n + ' in front, ' + Cube.COLOURS[top] + ' on top');
   $('holdtext').innerHTML = (only ? '' : HOW[i]) + `Hold it with <b>${n}</b> facing you and <b>${Cube.COLOURS[top]}</b> on top.`;
   setMode(how);
+}
+/* the little cube, held as asked, filled with everything known so far */
+function paintHold() {
+  const f = faceNow(), F = Cube.FACE[f].n, T = Cube.FACE[Cube.HOLD_TOP[f]].n, X = Cube.cross(T, F);
+  const real = v => [0, 1, 2].map(i => X[i] * v[0] + T[i] * v[1] + F[i] * v[2] + 0);
+  holdView.show(Cube.SPOT.map(s => mem.scan.cube[Cube.find(real(s.p), real(s.n))]));
 }
 async function setMode(m) {
   mode = m;
@@ -215,6 +221,7 @@ let flagged = [];
 function paintSide() {
   const f = faceNow(), S = mem.scan, holes = S.cube.slice(f * 9, f * 9 + 9).filter(c => c < 0).length;
   if (sel === 4) sel = 0;
+  paintHold();
   [...$('tiles').children].forEach((b, i) => {
     const c = S.cube[f * 9 + i];
     b.style.background = c < 0 ? '' : PAINT[c];
@@ -405,8 +412,9 @@ function bestTimes(ids) {
 /* ---------- celebration ---------- */
 const winView = new View($('wincube'), { drag: true });
 let party = 0;
-function win(title, text, race = false) {
-  go('win'); $('wintitle').textContent = title; $('wintext').textContent = text; $('winlost').hidden = race || !/^Solved/.test(title);
+let winSecond = () => lost();
+function win(title, text, race = false, again = null) {
+  go('win'); winSecond = again || (() => lost()); $('winlost').textContent = again ? 'Play again' : 'My cube isn’t solved'; $('wintitle').textContent = title; $('wintext').textContent = text; $('winlost').hidden = !again && (race || !/^Solved/.test(title));
   winView.show(Cube.solved()); confetti();
 }
 function confettiStop() { party++; const c = $('confetti'); c.width = c.width; }
@@ -427,7 +435,7 @@ function confetti() {
   winView.at = 0; requestAnimationFrame(go);
 }
 $('winhome').addEventListener('click', () => go('home'));
-$('winlost').addEventListener('click', lost);
+$('winlost').addEventListener('click', () => winSecond());
 
 /* ---------- start ---------- */
 go('home');

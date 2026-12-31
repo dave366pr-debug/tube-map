@@ -12,29 +12,70 @@
   };
 
   class View {
-    constructor(canvas, { drag = false, zoom = 1 } = {}) {
+    constructor(canvas, { drag = false, zoom = 1, swipe = null } = {}) {
       this.canvas = canvas; this.g = canvas.getContext('2d'); this.zoom = zoom;
-      this.cube = Cube.solved(); this.yaw = YAW; this.pitch = PITCH; this.arrow = null; this.part = null; this.job = 0;
+      this.cube = Cube.solved(); this.yaw = YAW; this.pitch = PITCH; this.rest = [YAW, PITCH]; this.swipe = swipe; this.arrow = null; this.part = null; this.job = 0;
       new ResizeObserver(() => this.draw()).observe(canvas);
-      if (drag) this.peek();
+      if (drag || swipe) this.peek();
     }
     peek() { // drag to look round the cube; it swings back when let go
-      const c = this.canvas; let from = null;
+      const c = this.canvas; let from = null, grab = null;
       c.style.touchAction = 'none';
-      c.addEventListener('pointerdown', e => { from = [e.clientX, e.clientY]; try { c.setPointerCapture(e.pointerId); } catch {} });
+      c.addEventListener('pointerdown', e => {
+        if (from || grab) return; // one finger at a time
+        const b = c.getBoundingClientRect(), hit = this.swipe && this.hit(e.clientX - b.left, e.clientY - b.top);
+        if (hit) grab = { ...hit, x: e.clientX, y: e.clientY, id: e.pointerId }; else from = [e.clientX, e.clientY];
+        try { c.setPointerCapture(e.pointerId); } catch {} });
       c.addEventListener('pointermove', e => {
+        if (from) this.swing = (this.swing || 0) + 1;
+        if (grab && e.pointerId === grab.id && !grab.used) {
+          const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
+          if (Math.hypot(dx, dy) > 16) { grab.used = true; this.swipe(this.turnFor(grab, dx, dy)); }
+        }
         if (!from) return;
-        this.yaw = YAW + (e.clientX - from[0]) * .012;
-        this.pitch = Math.max(-1.3, Math.min(1.3, PITCH + (e.clientY - from[1]) * .012));
+        this.yaw = this.rest[0] + (e.clientX - from[0]) * .012;
+        this.pitch = Math.max(-1.3, Math.min(1.3, this.rest[1] + (e.clientY - from[1]) * .012));
         this.draw();
       });
       const back = () => {
+        grab = null;
         if (!from) return; from = null;
-        const y = this.yaw, p = this.pitch, t0 = performance.now();
-        const go = t => { if (from) return; const k = Math.min(1, Math.max(0, (t - t0) / 350)), e = 1 - (1 - k) ** 3; this.yaw = y + (YAW - y) * e; this.pitch = p + (PITCH - p) * e; this.draw(); if (k < 1) requestAnimationFrame(go); };
-        requestAnimationFrame(go);
+        this.settle();
       };
       c.addEventListener('pointerup', back); c.addEventListener('pointercancel', back);
+    }
+    settle(flipped = this.rest[0] !== YAW) { // swing to the normal view, or to the view of the back, left and bottom
+      this.rest = flipped ? [YAW + Math.PI, -PITCH] : [YAW, PITCH];
+      const y = this.yaw, p = this.pitch, [Y, Q] = this.rest, me = this.swing = (this.swing || 0) + 1; let t0 = null;
+      const go = t => {
+        if (me !== this.swing) return; if (t0 === null) t0 = t;
+        const k = calm.matches ? 1 : Math.min(1, (t - t0) / 350), e = 1 - (1 - k) ** 3;
+        this.yaw = y + (Y - y) * e; this.pitch = p + (Q - p) * e; this.draw(); if (k < 1) requestAnimationFrame(go);
+      };
+      requestAnimationFrame(go);
+    }
+    hit(x, y) { // which spot on the cube is under the finger
+      const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+      const a = (x - this.mx) / this.size, b = (this.my - y) / this.size, z = -b * sp - EYE * cp;
+      const d = [a * cy - z * sy, b * cp - EYE * sp, a * sy + z * cy], o = this.eye();
+      let best = null;
+      FACE.forEach(F => {
+        const way = dot(d, F.n); if (way >= 0) return;
+        const k = (1.5 - dot(o, F.n)) / way, p = o.map((v, i) => v + d[i] * k);
+        if (p.every(v => Math.abs(v) < 1.501)) best = { p, n: F.n, r: F.r, d: F.d };
+      });
+      return best;
+    }
+    turnFor(g, dx, dy) { // the turn that makes that spot follow the finger; null for a middle row
+      let best = -2, axis = null;
+      [g.r, g.d, g.r.map(v => -v), g.d.map(v => -v)].forEach(t => {
+        const a = this.put(g.p), b = this.put(g.p.map((v, i) => v + t[i] * .3)), x = b[0] - a[0], y = b[1] - a[1];
+        const c = (x * dx + y * dy) / Math.hypot(x, y) / Math.hypot(dx, dy);
+        if (c > best) { best = c; axis = cross(g.n, t); }
+      });
+      const layer = dot(g.p, axis); if (Math.abs(layer) < .5) return null;
+      const n = axis.map(v => v * Math.sign(layer) + 0);
+      return FACE.findIndex(F => dot(F.n, n) === 1) * 3 + (layer > 0 ? 2 : 0);
     }
     show(cube, move = null) { this.job++; this.cube = cube; this.part = null; this.arrow = move; this.draw(); }
     // animate one turn; resolves true when finished, false when something else took over

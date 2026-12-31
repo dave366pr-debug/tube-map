@@ -1,8 +1,8 @@
 /* Keeps a copy of the app on the phone so it opens without internet.
    After changing any file run: node cube/test/stamp.js   (it updates the version below) */
-const VERSION = '0488f262c7';
+const VERSION = 'abd4e3836d';
 const CACHE = 'untwist-' + VERSION;
-const FILES = ['./', 'style.css', 'cube.js', 'colours.js', 'view3d.js', 'app.js', 'solver.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const FILES = ['./', 'style.css', 'cube.js', 'colours.js', 'view3d.js', 'app.js', 'game.js', 'solver.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE)
   .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()

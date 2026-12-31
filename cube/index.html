@@ -32,7 +32,8 @@
   <div class="acts">
     <button class="big go" id="carry" hidden>Carry on where I was</button>
     <button class="big go" id="solve">Solve my cube</button>
-    <button class="big" id="race">Scramble and race</button>
+    <div class="pair"><button class="mid" id="fillin">Fill in the colours</button><button class="mid" id="race">Scramble and race</button></div>
+    <button class="big" id="toy">Play without a cube</button>
     <p class="note" id="install" hidden>To keep this on your Home Screen, tap Safari’s Share button, then “Add to Home Screen”.</p>
   </div>
 </section>
@@ -107,6 +108,24 @@
   <div class="acts"><button class="big go" id="winhome">Finish</button><button id="winlost">My cube isn’t solved</button></div>
 </section>
 
+<section id="game" hidden>
+  <header><button class="back" data-go="home">Home</button><h2>Play</h2><button class="back" id="gnew">New</button></header>
+  <div id="gpick">
+    <p class="hint">No cube? No problem. How muddled should this one be?</p>
+    <div class="levels" id="glevels"></div>
+  </div>
+  <div id="gplay" hidden>
+    <p class="count" id="gcount"></p>
+    <canvas id="gamecube" role="img" aria-label="A cube to play with. Swipe a row to turn it."></canvas>
+    <div class="say" role="status"><p class="which"><span id="gchip"></span><b id="gwhich"></b></p><p id="ghow"></p></div>
+    <div class="acts">
+      <div class="pair"><button class="mid go" id="ghint">Give me a hint</button><button class="mid go" id="gstep">Do one for me</button></div>
+      <div class="pair"><button id="gundo">Undo</button><button id="gback">See the back</button></div>
+      <button id="gall">Finish it for me</button>
+    </div>
+  </div>
+</section>
+
 <div id="busy" hidden role="status"><canvas id="busycube" aria-hidden="true"></canvas><p>Working it out…</p></div>
 <canvas id="confetti" aria-hidden="true"></canvas>
 
@@ -114,5 +133,6 @@
 <script src="colours.js"></script>
 <script src="view3d.js"></script>
 <script src="app.js"></script>
+<script src="game.js"></script>
 </body>
 </html>

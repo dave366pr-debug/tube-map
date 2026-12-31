@@ -1,4 +1,4 @@
-/* node cube/test/app.test.js <scan|photo|hand|race|shots>     drives the real app in a phone-sized browser. Needs Playwright. */
+/* node cube/test/app.test.js <scan|photo|hand|race|game|shots>     drives the real app in a phone-sized browser. Needs Playwright. */
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const Cube = require('../cube.js'), Colours = require('../colours.js');
 const root = path.join(__dirname, '..', '..'), part = process.argv[2], pics = process.argv[3];
@@ -92,9 +92,9 @@ const tint = Colours.TYPICAL.map(c => c.map((v, k) => Math.min(255, Math.round(v
   }
   if (part === 'hand') {
     const cube = Cube.run(Cube.solved(), Cube.scramble(3)), p = await open(); await p.goto(url);
-    await p.click('#solve'); await p.click('#byhand');
+    await p.click('#fillin'); // straight from the front page, camera never used
     const wrong = cube.slice(); let j = 18; while (j % 9 === 4) j++; wrong[j] = (cube[j] + 1) % 6;
-    for (const f of ORDER) { for (let i = 0; i < 9; i++) if (i !== 4) await p.click(`#palette button:nth-child(${wrong[f * 9 + i] + 1})`); if (f === 2) await pic(p, 'hand'); await p.click('#sideok'); }
+    for (const f of ORDER) { for (let i = 0; i < 9; i++) if (i !== 4) await p.click(`#palette button:nth-child(${wrong[f * 9 + i] + 1})`); if (f === 2) await pic(p, 'hand'); if (f === 0) { await pic(p, 'hand-yellow'); const h = await p.evaluate(() => holdView.cube); assert.deepEqual(h.slice(18, 27), wrong.slice(0, 9)); assert.deepEqual([h[9], h[12], h[15]], [wrong[11], wrong[10], wrong[9]]); } await p.click('#sideok'); }
     assert.deepEqual(await colours(p), wrong); await p.click('#work'); await p.waitForSelector('#trouble:not([hidden])');
     assert.match(await p.textContent('#ttext'), /recheck the .*green/); await pic(p, 'trouble');
     // mend it square by square: open the green side, tap the square, tap the colour
@@ -111,11 +111,46 @@ const tint = Colours.TYPICAL.map(c => c.map((v, k) => Math.min(255, Math.round(v
     await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForTimeout(500); await p.reload(); done(p); await p.context().setOffline(true); server.closeAllConnections(); server.close(); await p.reload(); await p.click('#solve'); await p.waitForSelector('#side:not([hidden])');
     console.log('Race: scramble, clock, best time kept after reopening, opens with no internet. OK');
   }
+  if (part === 'game') {
+    const p = await open(), idle = () => p.waitForFunction(() => !moving && !thinking), now = () => p.evaluate(() => mem.game && mem.game.cube);
+    await p.goto(url); await p.click('#toy'); await pic(p, 'game-pick'); await p.click('#glevels button:nth-child(3)'); await p.waitForTimeout(500);
+    // every swipe on every outside square, front view and back view, turns the layer the way the finger went
+    let tried = 0;
+    for (const back of [false, true]) {
+      if (back) { await p.click('#gback'); await p.waitForTimeout(500); await pic(p, 'game-back'); }
+      const r = await p.evaluate(() => { const v = gameView; let n = 0, bad = 0, seen = new Set();
+        Cube.SPOT.forEach((s, i) => { const F = Cube.FACE[s.face], q = s.p.map((x, k) => x + F.n[k] * .5), [x, y] = v.put(q), h = v.hit(x, y); if (!h || h.n !== F.n) return;
+          for (const t of [F.r, F.d, F.r.map(x => -x), F.d.map(x => -x)]) { const [a, b] = v.put(q.map((x, k) => x + t[k] * .6)), m = v.turnFor(h, a - x, b - y), axis = Cube.cross(F.n, t); n++;
+            if (Cube.dot(s.p, axis) === 0) { if (m !== null) bad++; continue; } seen.add(m);
+            const to = Cube.TURN[m].indexOf(i), S = Cube.SPOT[to], d = k => S.p[k] + S.n[k] - s.p[k] - s.n[k], along = [0, 1, 2].reduce((z, k) => z + d(k) * t[k], 0); if (!(along > 0) || to === i) bad++; } });
+        return { n, bad, turns: seen.size }; });
+      assert.equal(r.bad, 0, JSON.stringify(r)); assert.equal(r.n, 108); assert.equal(r.turns, 12); tried += r.n;
+    }
+    await p.click('#gback'); await p.waitForTimeout(500);
+    const swipe = (i, t) => p.evaluate(([i, t]) => { const s = Cube.SPOT[i], F = Cube.FACE[s.face], b = document.getElementById('gamecube').getBoundingClientRect(), q = s.p.map((x, k) => x + F.n[k] * .5), at = v => { const [x, y] = gameView.put(v); return [x + b.left, y + b.top]; }; return [at(q), at(q.map((x, k) => x + t[k]))]; }, [i, t])
+      .then(async ([a, b]) => { await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...b, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(60); await idle(); });
+    let c = await now(); await swipe(26, [0, 1, 0]); assert.deepEqual(await now(), Cube.turn(c, 3)); // right edge of the front, upwards
+    await swipe(18, [1, 0, 0]); c = Cube.run(c, [3, 2]); assert.deepEqual(await now(), c); await swipe(22, [1, 0, 0]); assert.deepEqual(await now(), c); assert.match(await p.textContent('#gwhich'), /Middles/);
+    await p.click('#gundo'); await p.waitForTimeout(60); await idle(); assert.equal(await p.textContent('#gcount'), '1 turn');
+    // follow a hint by swiping, go against another, let the helper do one, reopen, then finish
+    c = await now(); await p.click('#ghint'); await p.waitForFunction(() => hinting); await pic(p, 'game-hint'); const m = await p.evaluate(() => plan[0]), left = await p.evaluate(() => plan.length);
+    await p.evaluate(m => swiped(m), m); await idle(); assert.equal(await p.evaluate(() => plan.length), left - 1);
+    await p.evaluate(() => swiped(((plan[0] / 3 | 0) + 1) % 6 * 3)); await p.waitForTimeout(60); await idle(); assert.equal(await p.evaluate(() => plan), null);
+    await p.click('#gstep'); await p.waitForFunction(() => mem.game.helped === 1 && !moving && !helper); c = await now(); await p.reload(); await p.click('#toy'); assert.deepEqual(await now(), c); await pic(p, 'game');
+    await p.click('#gall'); await p.waitForFunction(() => mem.game.helped === 3); await p.click('#gall'); await idle(); await p.waitForTimeout(700); c = await now(); await p.waitForTimeout(900); assert.deepEqual(await now(), c, 'Stop did not stop');
+    await p.click('#gall'); await p.waitForSelector('#win:not([hidden])', { timeout: 60000 }); await p.waitForTimeout(300); await pic(p, 'game-win'); assert.match(await p.textContent('#wintext'), /with a little help/); await p.click('#winlost'); await p.waitForSelector('#gpick:not([hidden])');
+    // solve one entirely from hints
+    await p.click('#glevels button:nth-child(1)'); for (let k = 0; k < 12 && await now(); k++) { await p.click('#ghint'); await p.waitForFunction(() => hinting); await p.evaluate(() => swiped(plan[0])); await p.waitForTimeout(60); await idle(); }
+    assert.match(await p.textContent('#wintext'), /with a little help/); await p.click('#winlost');
+    await p.click('#glevels button:nth-child(1)'); const sol = await p.evaluate(() => solveInBackground(mem.game.cube)); for (const m of sol) for (let q = m % 3 === 1 ? 2 : 1; q--;) { await p.evaluate(m => swiped(m), m % 3 === 1 ? m - 1 : m); await p.waitForTimeout(60); await idle(); }
+    assert.match(await p.textContent('#wintext'), /all by yourself/); done(p);
+    console.log(`Game: ${tried} swipes checked, hints, wrong turns, undo, do-one, stop, finish, reopening. OK`);
+  }
   if (part === 'shots') { // moves, on small and large phones, light and dark; nothing may overflow
     for (const [w, h, scheme] of [[320, 568, 'light'], [375, 667, 'dark'], [390, 664, 'light'], [430, 850, 'dark']]) {
       const p = await open({ viewport: { width: w, height: h }, colorScheme: scheme }); await p.goto(url);
-      for (const s of ['home', 'side', 'edit', 'all', 'play', 'timer', 'win']) {
-        await p.evaluate(s => { if (s === 'side') openSide(5, 'camera'); else if (s === 'edit') { mem.scan.cube = Cube.run(Cube.solved(), [0, 5, 7, 10]); mem.scan.done = [2]; openSide(1, 'edit'); } else if (s === 'all') openAll(); else if (s === 'play') openPlay({ kind: 'solve', cube: Cube.run(Cube.solved(), [0, 5, 7, 10]), moves: [10, 7, 3, 2], i: 0 }); else if (s === 'timer') openClock('full'); else if (s === 'win') win('Solved!', 'You did it in 4 moves.'); else go(s); }, s);
+      for (const s of ['home', 'side', 'edit', 'all', 'play', 'timer', 'win', 'game']) {
+        await p.evaluate(s => { if (s === 'side') openSide(5, 'camera'); else if (s === 'edit') { mem.scan.cube = Cube.run(Cube.solved(), [0, 5, 7, 10]); mem.scan.done = [2]; openSide(1, 'edit'); } else if (s === 'all') openAll(); else if (s === 'play') openPlay({ kind: 'solve', cube: Cube.run(Cube.solved(), [0, 5, 7, 10]), moves: [10, 7, 3, 2], i: 0 }); else if (s === 'timer') openClock('full'); else if (s === 'game') { mem.game = { cube: Cube.run(Cube.solved(), [0, 5, 7, 10]), done: [], helped: 0 }; openGame(); plan = [10, 7, 3, 2]; hinting = true; showHint(); } else if (s === 'win') win('Solved!', 'You did it in 4 moves.'); else go(s); }, s);
         await p.waitForTimeout(250);
         const o = await p.evaluate(() => ({ x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight }));
         assert(o.x <= 0, `${s} too wide at ${w}`); if (o.y > 0) console.log(`  ${w}x${h} ${s}: scrolls by ${o.y}`);
